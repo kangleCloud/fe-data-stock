@@ -61,6 +61,21 @@ it("rejects obsolete, unknown or invalid market data", () => {
   }
 });
 
+it("advances an empty market patch and rejects invalid changes without updating the baseline", () => {
+  const snapshot = parseMarketSnapshot(base);
+  const patch = { baseSnapshotId: "market-1", snapshotId: "market-2", generatedAt: lastAttemptAt };
+  expect(applyMarketPatch(snapshot, { ...patch, modules: {} })).toMatchObject({
+    snapshotId: "market-2", modules: base.modules,
+  });
+  expect(() => applyMarketPatch(snapshot, { ...patch, modules: {
+    marketFundFlow: funding, conceptSectors: { ...moduleFields, data: null },
+  } })).toThrow("市场增量模块无效");
+  expect(() => applyMarketPatch(snapshot, { ...patch, modules: { unknown: funding } }))
+    .toThrow("市场增量模块无效");
+  expect(snapshot.snapshotId).toBe("market-1");
+  expect(snapshot.modules.marketFundFlow).toBeUndefined();
+});
+
 it("shows the last published funding after a collection failure and uses placeholders without data", async () => {
   const snapshot = ref<MarketDashboardSnapshot>(parseMarketSnapshot({
     ...base, modules: { ...base.modules, marketFundFlow: funding },
@@ -112,7 +127,9 @@ it("updates stock prices without stock funding attributes", () => {
     effectiveTradeDate: tradeDate, dataStatus: "CURRENT", closeConfirmed: false,
     profile: { industry: null, listingDate: null, marketCap: null, updatedAt: null },
     quote: { source: "XQ", sourceTime: collectedAt, collectedAt, tradeDate,
-      price: 10, changePercent: 1, amount: 1000, status: "FRESH" },
+      price: 10, changePercent: 1, amount: 1000, low: null, high: null, open: null,
+      limitUp: null, limitDown: null, averagePrice: null, volume: null, previousClose: null,
+      status: "FRESH" },
     series: [{ time: collectedAt, price: 10 }],
   };
   const snapshot = parseStockMonitorDashboard({
@@ -125,6 +142,14 @@ it("updates stock prices without stock funding attributes", () => {
     stocks: [{ ...stock, series: newSeries, quote: { ...stock.quote, price: 10.2 } }],
   });
   expect(patched).toMatchObject({ stateId: "stock-2", stocks: [{ series: newSeries, quote: { price: 10.2 } }] });
+  const patch = { stateId: "stock-2", baseStateId: "stock-1" };
+  expect(() => applyStockMonitorPatch(snapshot, { ...patch, stocks: [stock, stock] })).toThrow("增量股票重复");
+  expect(() => applyStockMonitorPatch(snapshot, { ...patch, stocks: [{ ...stock, market: "SZ" }] })).toThrow("股票信息无效");
+  expect(snapshot.stocks[0]?.series).toEqual(stock.series);
+  expect(() => parseStockMonitorDashboard({
+    schemaVersion: 1, stateId: "stock-1", xqEnabled: true, tradeDate,
+    stocks: [{ ...stock, quote: { ...stock.quote, previousClose: undefined } }],
+  })).toThrow("个股监控数值无效");
 });
 
 it("preserves ETF asset categories on a price-only SSE patch", () => {
@@ -150,4 +175,23 @@ it("preserves ETF asset categories on a price-only SSE patch", () => {
   expect(patched).toMatchObject({
     stateId: "etf-2", etfs: [{ series: newSeries, assetAllocation: allocation, assetAllocationStatus: "AVAILABLE" }],
   });
+  const patch = { stateId: "etf-2", baseStateId: "etf-1" };
+  expect(() => applyEtfMonitorPatch(snapshot, { ...patch, etfs: [etf, etf] })).toThrow("增量代码重复");
+  expect(() => applyEtfMonitorPatch(snapshot, { ...patch, etfs: [{ ...etf, code: "510301" }] })).toThrow("监控条目无效");
+  expect(snapshot.etfs[0]?.series).toEqual(etf.series);
+
+  const quoted = {
+    ...etf,
+    quote: { source: "SINA_ETF", sourceTime: null, tradeDate, collectedAt, price: 4.2,
+      change: null, changePercent: null, previousClose: null, open: null, high: null, low: null,
+      buyPrice: null, sellPrice: 4.21, volume: null, amount: null, status: "FRESH" },
+  };
+  const withQuote = parseEtfMonitorDashboard({
+    schemaVersion: 1, stateId: "etf-1", xqEnabled: true, tradeDate, etfs: [quoted],
+  });
+  expect(withQuote.etfs[0]?.quote).toMatchObject({ buyPrice: null, sellPrice: 4.21 });
+  expect(() => parseEtfMonitorDashboard({
+    schemaVersion: 1, stateId: "etf-1", xqEnabled: true, tradeDate,
+    etfs: [{ ...quoted, quote: { ...quoted.quote, buyPrice: undefined } }],
+  })).toThrow("ETF 买卖价无效");
 });

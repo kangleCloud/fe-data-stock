@@ -26,10 +26,6 @@ function nullableNumber(value: unknown): number | null {
   return value;
 }
 
-function optionalNullableNumber(value: unknown): number | null {
-  return value === undefined ? null : nullableNumber(value);
-}
-
 function nullableTime(value: unknown): string | null {
   if (value === null) return null;
   if (typeof value !== "string" || !SHANGHAI_TIME.test(value) || Number.isNaN(Date.parse(value))) {
@@ -55,14 +51,14 @@ function parseQuote(value: unknown): StockQuote {
     collectedAt: nullableTime(quote.collectedAt),
     tradeDate: nullableDate(quote.tradeDate),
     price: nullableNumber(quote.price),
-    previousClose: optionalNullableNumber(quote.previousClose),
-    low: optionalNullableNumber(quote.low),
-    high: optionalNullableNumber(quote.high),
-    open: optionalNullableNumber(quote.open),
-    limitUp: optionalNullableNumber(quote.limitUp),
-    limitDown: optionalNullableNumber(quote.limitDown),
-    averagePrice: optionalNullableNumber(quote.averagePrice),
-    volume: optionalNullableNumber(quote.volume),
+    previousClose: nullableNumber(quote.previousClose),
+    low: nullableNumber(quote.low),
+    high: nullableNumber(quote.high),
+    open: nullableNumber(quote.open),
+    limitUp: nullableNumber(quote.limitUp),
+    limitDown: nullableNumber(quote.limitDown),
+    averagePrice: nullableNumber(quote.averagePrice),
+    volume: nullableNumber(quote.volume),
     changePercent: nullableNumber(quote.changePercent),
     amount: nullableNumber(quote.amount),
     status: quote.status as StockQuoteStatus,
@@ -166,19 +162,19 @@ export function applyStockMonitorPatch(current: StockMonitorDashboard, value: un
       !Array.isArray(patch.stocks) || !patch.stocks.length) throw new Error("个股监控增量结构无效");
   if (patch.stateId === current.stateId) return "duplicate";
   if (patch.baseStateId !== current.stateId) throw new Error("个股监控增量版本不连续");
-  const changes = patch.stocks.map((raw: unknown) => parseStock(raw, current.xqEnabled));
   const bySymbol = new Map(current.stocks.map((stock) => [stock.symbol, stock]));
-  if (new Set(changes.map((stock) => stock.symbol)).size !== changes.length) throw new Error("个股监控增量股票重复");
-  for (const change of changes) {
+  const changes = new Map<string, StockMonitorStock>();
+  for (const raw of patch.stocks) {
+    const change = parseStock(raw, current.xqEnabled);
     const old = bySymbol.get(change.symbol);
-    if (!old || old.sortOrder !== change.sortOrder || old.code !== change.code ||
-        old.market !== change.market || old.name !== change.name) {
+    if (changes.has(change.symbol)) throw new Error("个股监控增量股票重复");
+    if (!old || old.sortOrder !== change.sortOrder || old.name !== change.name) {
       throw new Error("个股监控配置变化，需要全量重同步");
     }
-    bySymbol.set(change.symbol, change);
+    changes.set(change.symbol, change);
   }
   return { ...current, stateId: patch.stateId,
-    stocks: current.stocks.map((stock) => bySymbol.get(stock.symbol)!) };
+    stocks: current.stocks.map((stock) => changes.get(stock.symbol) ?? stock) };
 }
 
 export function shanghaiToday(now = new Date()): string {

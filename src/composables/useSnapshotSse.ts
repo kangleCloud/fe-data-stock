@@ -10,8 +10,7 @@ const IDLE_TIMEOUT = 35_000;
 interface SnapshotSseOptions<T> {
   path: string;
   label: string;
-  get: () => Promise<unknown>;
-  parse: (value: unknown) => T;
+  get: () => Promise<T>;
   id: (value: T) => string | null;
   apply: (current: T, patch: unknown) => T | "duplicate";
   readyKey: "snapshotId" | "stateId";
@@ -85,7 +84,7 @@ export function useSnapshotSse<T>(options: SnapshotSseOptions<T>) {
     }
     if (!active(current)) return false;
     loading.value = true;
-    const task = options.get().then(options.parse);
+    const task = options.get();
     getTask = task;
     try {
       const next = await task;
@@ -144,8 +143,8 @@ export function useSnapshotSse<T>(options: SnapshotSseOptions<T>) {
           if (event === "resync") throw new Error(`${options.label}需要全量重同步`);
           if (event !== "ready" && event !== "patch") return;
           const payload: unknown = JSON.parse(data);
-          if (!object(payload)) throw new Error(`${options.label}事件格式无效`);
           if (event === "ready") {
+            if (!object(payload)) throw new Error(`${options.label}事件格式无效`);
             if (ready || payload[options.readyKey] !== (snapshot.value && options.id(snapshot.value))) {
               throw new Error(`${options.label}版本不一致`);
             }

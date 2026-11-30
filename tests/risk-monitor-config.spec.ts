@@ -13,8 +13,8 @@ const api = vi.hoisted(() => ({
   getRiskMapServers: vi.fn(), saveRiskMapServer: vi.fn(), enableRiskMapServer: vi.fn(),
 }));
 vi.mock("@/api/riskMonitor", () => api);
-const target = { targetId: "1", version: null, alias: "远程", type: "REMOTE", enabled: true, intervalSeconds: 30, collectorId: "collector", logSourceId: null, connection: { host: "example.internal", port: 22, username: "monitor", passwordConfigured: true }, publicIp: null, manualLocation: null };
-const mapServer = { id: "3", version: null, name: "地图代理", publicIp: "198.51.100.1", longitude: null, latitude: null, coordinateSystem: null, locationSource: "AMAP", enabled: true, locationStatus: "UNRESOLVED" };
+const target = { targetId: "1", alias: "远程", type: "REMOTE", enabled: true, intervalSeconds: 30, collectorId: "collector", logSourceId: null, connection: { host: "example.internal", port: 22, username: "monitor", passwordConfigured: true }, publicIp: null, manualLocation: null };
+const mapServer = { id: "3", name: "地图代理", publicIp: "198.51.100.1", longitude: null, latitude: null, coordinateSystem: null, locationSource: "AMAP", enabled: true, locationStatus: "UNRESOLVED" };
 const resource = { targetId: "1", freshness: "FRESH", status: "SUCCEEDED", sampledTime: null, cpuPercent: "15", memoryUsedBytes: null, memoryTotalBytes: null, diskUsedBytes: null, diskTotalBytes: null, networkReceiveBytesPerSecond: null, networkTransmitBytesPerSecond: null, load1: null, uptimeSeconds: null };
 const permissions = ["system:risk:view", "system:risk:config:view", "system:risk:config:update"];
 const wrappers: ReturnType<typeof mount>[] = [];
@@ -50,10 +50,10 @@ beforeEach(() => {
 });
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks(); vi.useRealTimers(); });
 describe("monitor configuration", () => {
-  it("shows sync status and failure without displaying snapshot versions", async () => {
+  it("shows sync status and failure without retired response fields", async () => {
     const pinia = createPinia(); setActivePinia(pinia);
     useAuthStore().permissionCodes = ["system:risk:view", "system:risk:config:view"];
-    api.getRiskConfigSync.mockResolvedValue({ status: "PENDING", stale: true, failureCode: "REDIS_UNAVAILABLE", configVersion: "9", redisConfigVersion: "8" });
+    api.getRiskConfigSync.mockResolvedValue({ status: "PENDING", stale: true, failureCode: "REDIS_UNAVAILABLE" });
     const wrapper = keep(mount(Page, { global: { plugins: [pinia] } })); await flushPromises();
     expect(wrapper.get(".risk-admin-sync").text()).toBe("PENDING · 已过期 · REDIS_UNAVAILABLE");
   });
@@ -260,7 +260,7 @@ describe("monitor configuration", () => {
     expect(wrapper.text()).toContain("留空保留原密码");
     await wrapper.get("form").trigger("submit"); await flushPromises();
     expect(api.saveRiskTarget).toHaveBeenCalledWith({
-      targetId: "1", version: null, alias: "远程", type: "REMOTE", enabled: true, intervalSeconds: 30, collectorId: "collector",
+      targetId: "1", alias: "远程", type: "REMOTE", enabled: true, intervalSeconds: 30, collectorId: "collector",
       connection: { host: "example.internal", port: 22, username: "monitor" },
     });
     expect(api.getRiskTargets).toHaveBeenCalledTimes(2);
@@ -309,7 +309,7 @@ describe("map servers", () => {
     api.getRiskMapServers.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
     await vi.advanceTimersByTimeAsync(10_000);
     await click(wrapper, "停用");
-    expect(api.enableRiskMapServer).toHaveBeenCalledWith({ id: "3", version: null, enabled: false });
+    expect(api.enableRiskMapServer).toHaveBeenCalledWith({ id: "3", enabled: false });
     expect(api.getRiskMapServers).toHaveBeenCalledTimes(2);
 
     old.resolve([{ ...mapServer, name: "过期响应" }]);
@@ -335,7 +335,7 @@ describe("map servers", () => {
     await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain("该公网 IP 已被其他地图代理服务器使用");
     expect(api.saveRiskMapServer).toHaveBeenCalledWith({
-      id: "3", version: null, name: "地图代理", publicIp: "198.51.100.2",
+      id: "3", name: "地图代理", publicIp: "198.51.100.2",
       longitude: null, latitude: null, coordinateSystem: null, locationSource: "AMAP", enabled: true,
     });
 
@@ -369,13 +369,13 @@ it("requires confirmation for both server types and respects cancellation", asyn
   const pinia = createPinia(); setActivePinia(pinia);
   useAuthStore().permissionCodes = ["system:risk:view", "system:risk:config:view", "system:risk:config:update"];
   api.enableRiskTarget.mockResolvedValue(target);
-  api.getRiskMapServers.mockResolvedValue([{ id: "2", version: null, name: "代理", enabled: true, locationStatus: "UNRESOLVED" }]);
+  api.getRiskMapServers.mockResolvedValue([{ id: "2", name: "代理", enabled: true, locationStatus: "UNRESOLVED" }]);
   api.enableRiskMapServer.mockResolvedValue({});
   const wrapper = keep(mount(Page, { global: { plugins: [pinia] } })); await flushPromises();
   await click(wrapper, "停用"); expect(api.enableRiskMapServer).not.toHaveBeenCalled();
-  await click(wrapper, "停用"); expect(api.enableRiskMapServer).toHaveBeenCalledWith({ id: "2", version: null, enabled: false });
+  await click(wrapper, "停用"); expect(api.enableRiskMapServer).toHaveBeenCalledWith({ id: "2", enabled: false });
   await wrapper.findAll("button").filter(item => item.text() === "停用").at(-1)!.trigger("click"); await flushPromises();
-  expect(api.enableRiskTarget).toHaveBeenCalledWith({ targetId: "1", version: null, enabled: false });
+  expect(api.enableRiskTarget).toHaveBeenCalledWith({ targetId: "1", enabled: false });
   expect(api.getRiskTargets).toHaveBeenCalledTimes(2);
   expect(api.getRiskConfigSync).toHaveBeenCalledTimes(2);
   expect(api.getRiskResources).toHaveBeenCalledTimes(2);
@@ -391,7 +391,7 @@ it("converts a known GCJ-02 location to the WGS84 map coordinates", async () => 
 
 it("plots independent map servers without inventing traffic flows", async () => {
   const { riskAccessTargetFlows } = await import("@/utils/riskAccessMap");
-  const result = riskAccessTargetFlows("world", { type: "FeatureCollection", features: [] }, [{ id: "1", version: null, name: "代理", longitude: "116.410244", latitude: "39.916404", coordinateSystem: "GCJ02", locationSource: "AMAP", enabled: true, locationStatus: "LOCATED" }]);
+  const result = riskAccessTargetFlows("world", { type: "FeatureCollection", features: [] }, [{ id: "1", name: "代理", longitude: "116.410244", latitude: "39.916404", coordinateSystem: "GCJ02", locationSource: "AMAP", enabled: true, locationStatus: "LOCATED" }]);
   expect(result.lines).toEqual([]);
   expect(result.points).toHaveLength(1);
   expect(result.points[0]![0]).toBeCloseTo(116.404, 3);

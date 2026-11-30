@@ -30,7 +30,7 @@ const busy = computed(() => writing.value || targetLoading.value);
 const page = ref(1); const total = ref(0); const pageSize = 10;
 const editing = ref(false);
 const confirming = ref(false);
-const empty = (): Omit<RiskTargetInput, "connection" | "version"> => ({ targetId: null, alias: "", type: "LOCAL", enabled: true, intervalSeconds: 30, collectorId: "" });
+const empty = (): Omit<RiskTargetInput, "connection"> => ({ targetId: null, alias: "", type: "LOCAL", enabled: true, intervalSeconds: 30, collectorId: "" });
 const form = reactive(empty());
 const remote = reactive({ host: "", port: 22, username: "", password: "" });
 const passwordConfigured = ref(false);
@@ -148,7 +148,7 @@ async function action(operation: () => Promise<unknown>, done: string) {
 function save() {
   if (!form.alias.trim() || !form.collectorId.trim() || !Number.isInteger(form.intervalSeconds) || form.intervalSeconds < 1) { error.value = "请填写别名、采集器及有效采集周期。"; return; }
   if (form.type === "REMOTE" && (!remote.host.trim() || !remote.username.trim() || (!remote.password && !passwordConfigured.value) || !Number.isInteger(remote.port) || remote.port < 1 || remote.port > 65535)) { error.value = "请完整填写远程连接信息。"; return; }
-  const input: RiskTargetInput = { targetId: form.targetId, version: null, alias: form.alias.trim(), type: form.type, enabled: form.enabled, intervalSeconds: form.intervalSeconds, collectorId: form.collectorId.trim(), connection: form.type === "REMOTE" ? { host: remote.host.trim(), port: remote.port, username: remote.username.trim(), ...(remote.password ? { password: remote.password } : {}) } : null };
+  const input: RiskTargetInput = { targetId: form.targetId, alias: form.alias.trim(), type: form.type, enabled: form.enabled, intervalSeconds: form.intervalSeconds, collectorId: form.collectorId.trim(), connection: form.type === "REMOTE" ? { host: remote.host.trim(), port: remote.port, username: remote.username.trim(), ...(remote.password ? { password: remote.password } : {}) } : null };
   void action(async () => { await saveRiskTarget(input); remote.password = ""; }, "目标已保存，可查看配置同步状态。");
 }
 async function toggle(target: RiskManagedTarget) {
@@ -158,7 +158,7 @@ async function toggle(target: RiskManagedTarget) {
   catch { return; }
   finally { confirming.value = false; }
   if (disposed || !readable.value || !writable.value || busy.value) return;
-  void action(() => enableRiskTarget({ targetId: target.targetId, version: null, enabled: !target.enabled }), "目标状态已更新。");
+  void action(() => enableRiskTarget({ targetId: target.targetId, enabled: !target.enabled }), "目标状态已更新。");
 }
 watch([readable, writable], () => {
   generation++;

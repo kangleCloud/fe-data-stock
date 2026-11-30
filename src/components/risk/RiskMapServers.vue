@@ -18,7 +18,7 @@ const confirming = ref(false);
 const error = ref("");
 const loadError = ref("");
 const message = ref("");
-const empty = (): Omit<RiskMapServerInput, "version"> => ({ id: null, name: "", publicIp: "", longitude: null, latitude: null, coordinateSystem: null, locationSource: "AMAP", enabled: true });
+const empty = (): RiskMapServerInput => ({ id: null, name: "", publicIp: "", longitude: null, latitude: null, coordinateSystem: null, locationSource: "AMAP", enabled: true });
 const form = reactive(empty());
 let generation = 0;
 let disposed = false;
@@ -77,7 +77,7 @@ async function save() {
   if (!canRead() || !props.writable || busy.value) return;
   if (!form.name.trim() || !form.publicIp.trim()) { error.value = "请填写名称和公网 IP。"; return; }
   if (form.locationSource === "MANUAL" && (!form.coordinateSystem || riskCoordinate(form.longitude ?? "", 180) === undefined || riskCoordinate(form.latitude ?? "", 90) === undefined)) { error.value = "请填写有效的坐标和坐标系。"; return; }
-  const input: RiskMapServerInput = { id: form.id, version: null, name: form.name.trim(), publicIp: form.publicIp.trim(), longitude: form.locationSource === "MANUAL" ? form.longitude : null, latitude: form.locationSource === "MANUAL" ? form.latitude : null, coordinateSystem: form.locationSource === "MANUAL" ? form.coordinateSystem : null, locationSource: form.locationSource, enabled: form.enabled };
+  const input: RiskMapServerInput = { id: form.id, name: form.name.trim(), publicIp: form.publicIp.trim(), longitude: form.locationSource === "MANUAL" ? form.longitude : null, latitude: form.locationSource === "MANUAL" ? form.latitude : null, coordinateSystem: form.locationSource === "MANUAL" ? form.coordinateSystem : null, locationSource: form.locationSource, enabled: form.enabled };
   const token = ++generation;
   listPoll.discard();
   writing.value = true;
@@ -111,7 +111,7 @@ async function toggle(target: RiskMapServer) {
   error.value = "";
   message.value = "";
   try {
-    await enableRiskMapServer({ id: target.id, version: null, enabled: !target.enabled });
+    await enableRiskMapServer({ id: target.id, enabled: !target.enabled });
     if (!current(token) || !props.writable) return;
     load();
   } catch (reason) {
