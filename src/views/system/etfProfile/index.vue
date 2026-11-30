@@ -35,7 +35,7 @@ const allocationFailed = ref(false);
 const allocationDisabledReason = computed(() => {
   if (xqEnabled.value === false) return "雪球采集总闸已关闭，不能同步；已有报告仍可查看。";
   if (xqEnabled.value === null) return "无法确认采集总闸和启用状态，请重新读取详情。";
-  if (!publicQuote.value) return "该 ETF 未启用监控，启用后才能同步资产配置。";
+  if (!publicQuote.value) return "该 ETF 未启用监控，启用后才能同步资产类别占比。";
   return "";
 });
 let detailRequestId = 0;
@@ -88,7 +88,7 @@ async function syncAllocation(): Promise<void> {
   const parsedDate = new Date(`${isoDate}T00:00:00Z`);
   if (!isoDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== isoDate) {
     allocationFailed.value = true;
-    allocationFeedback.value = "请选择有效的请求报告期（日历日期），再同步资产配置。";
+    allocationFeedback.value = "请选择有效的请求报告期（日历日期），再同步资产类别占比。";
     return;
   }
   const symbol = detail.value.symbol;
@@ -98,9 +98,9 @@ async function syncAllocation(): Promise<void> {
   let synchronized = false;
   try {
     const result = await refreshEtfAllocation(symbol, period);
-    if (result.status !== "SUCCESS") throw new Error(result.message || `资产配置同步未成功（${result.status}），保留已有报告。`);
+    if (result.status !== "SUCCESS") throw new Error(result.message || `资产类别占比同步未成功（${result.status}），保留已有报告。`);
     synchronized = true;
-    allocationFeedback.value = "资产配置同步成功，正在重新读取详情。";
+    allocationFeedback.value = "资产类别占比同步成功，正在重新读取详情。";
     const refreshed = await getEtfProfileDetail(symbol);
     if (requestId === detailRequestId) {
       detail.value = refreshed;
@@ -109,7 +109,7 @@ async function syncAllocation(): Promise<void> {
   } catch (cause) {
     if (requestId === detailRequestId) {
       allocationFailed.value = true;
-      allocationFeedback.value = `${synchronized ? "同步已成功，但详情重新读取失败：" : ""}${cause instanceof Error ? cause.message : "资产配置同步失败"}${cause instanceof ApiError && cause.code ? `（${cause.code}）` : ""}；保留已有详情。`;
+      allocationFeedback.value = `${synchronized ? "同步已成功，但详情重新读取失败：" : ""}${cause instanceof Error ? cause.message : "资产类别占比同步失败"}${cause instanceof ApiError && cause.code ? `（${cause.code}）` : ""}；保留已有详情。`;
     }
   } finally { allocationSyncing.value = false; }
 }
@@ -125,8 +125,8 @@ watch(() => route.query.symbol, (symbol) => {
 
 <template>
   <section class="management-page stock-admin-page" aria-labelledby="etf-profile-title">
-    <header class="stock-page-heading"><div><h1 id="etf-profile-title" class="page-title">ETF 资料</h1><p class="page-description">同花顺基金基本资料及最近实际取得的资产配置报告。</p></div></header>
-    <p class="stock-info">资产配置仅为资产类别占比，不是成分股持仓；请求报告期不是已核实披露日。资料同步时间与行情时间分别标注。</p>
+    <header class="stock-page-heading"><div><h1 id="etf-profile-title" class="page-title">ETF 资料</h1><p class="page-description">同花顺基金基本资料及最近实际取得的资产类别占比报告。</p></div></header>
+    <p class="stock-info">请求报告期为查询时指定的日期，资料同步时间与行情时间分别标注。</p>
     <div class="page-panel stock-filter-panel">
       <el-form class="stock-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
         <el-form-item label="ETF 代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" @keyup.enter="search" /></el-form-item>
@@ -182,18 +182,18 @@ watch(() => route.query.symbol, (symbol) => {
             <p>来源 新浪 ETF · 实际采集 {{ formatShanghaiDateTime(publicQuote.quote.collectedAt) }} · 有效交易日 {{ publicQuote.effectiveTradeDate || "—" }} · {{ dataStatusLabels[publicQuote.quote.status] }}{{ publicQuote.closeConfirmed ? "" : " · 收盘未确认" }}</p>
             <dl><div><dt>最新价 / 涨跌额</dt><dd>{{ formatPlainNumber(publicQuote.quote.price) }} / {{ formatPlainNumber(publicQuote.quote.change) }}</dd></div><div><dt>涨跌幅</dt><dd>{{ formatPercent(publicQuote.quote.changePercent) }}</dd></div><div><dt>成交额 / 成交量</dt><dd>{{ formatAmount(publicQuote.quote.amount) }} / {{ formatPlainNumber(publicQuote.quote.volume) }}</dd></div></dl>
           </template>
-          <h3>资产配置</h3>
+          <h3>资产类别占比</h3>
           <el-form v-if="canRefreshAllocation" class="allocation-sync-form" label-position="top" @submit.prevent="syncAllocation">
             <el-form-item label="请求报告期（日历日期，必填）">
               <el-date-picker v-model="reportPeriod" type="date" value-format="YYYYMMDD" format="YYYY-MM-DD" placeholder="请选择请求报告期" :disabled="allocationSyncing || !!allocationDisabledReason" />
             </el-form-item>
-            <el-button type="primary" native-type="submit" :loading="allocationSyncing" :disabled="allocationSyncing || !!allocationDisabledReason">同步资产配置</el-button>
+            <el-button type="primary" native-type="submit" :loading="allocationSyncing" :disabled="allocationSyncing || !!allocationDisabledReason">同步资产类别占比</el-button>
             <p v-if="allocationDisabledReason" role="status">{{ allocationDisabledReason }}</p>
             <p>仅请求所选一期，不保证源站存在该期报告；同步等待最多 120 秒，超时结果未确认。</p>
             <p v-if="allocationFeedback" :class="{ 'stock-error': allocationFailed }" :role="allocationFailed ? 'alert' : 'status'">{{ allocationFeedback }}</p>
           </el-form>
           <template v-if="detail.assetAllocation"><p>来源 雪球基金 · 请求报告期 {{ detail.assetAllocation.requestedReportPeriod }} · 采集 {{ formatShanghaiDateTime(detail.assetAllocation.collectedAt) }}</p><el-table :data="detail.assetAllocation.categories" stripe><el-table-column prop="category" label="资产类别" /><el-table-column label="占比"><template #default="{ row }">{{ row.percent }}%</template></el-table-column></el-table></template>
-          <p v-else>暂无已获取的资产配置报告。</p>
+          <p v-else>暂无已获取的资产类别占比报告。</p>
         </template>
       </div>
     </el-drawer>

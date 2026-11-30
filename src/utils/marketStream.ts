@@ -5,7 +5,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function finiteNumber(value: unknown): boolean {
+function finiteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
@@ -13,7 +13,7 @@ function nullableNumber(value: unknown): boolean {
   return value === null || finiteNumber(value);
 }
 
-function timestamp(value: unknown): boolean {
+function timestamp(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) &&
     Number.isFinite(Date.parse(value));
 }
@@ -27,28 +27,19 @@ function sectorItem(value: unknown, sectorType: "industry" | "concept"): boolean
     "companyCount", "leaderChangePct", "leaderPrice"].every((key) => nullableNumber(value[key]));
 }
 
-function fundPoint(value: unknown): boolean {
-  if (!record(value) || !timestamp(value.collectedAt) ||
-      !["inflow", "outflow", "netAmount"].every((key) => nullableNumber(value[key]))) return false;
-  const { inflow, outflow, netAmount } = value;
-  return inflow === null || outflow === null || netAmount === null ||
-    (typeof inflow === "number" && typeof outflow === "number" && typeof netAmount === "number" &&
-      Math.abs(inflow - outflow - netAmount) <= 0.011);
+function count(value: unknown): value is number {
+  return finiteNumber(value) && Number.isInteger(value) && value >= 0;
 }
 
 function fundData(value: unknown, tradeDate: string | null): boolean {
-  if (!record(value) || value.source !== "THS_INDIVIDUAL_AGGREGATE" ||
-      typeof value.reconciledFromLegacy !== "boolean" ||
-      !record(value.latest) || !fundPoint(value.latest) ||
-      !["riseCount", "fallCount", "flatCount", "stockCount"].every((key) => nullableNumber((value.latest as Record<string, unknown>)[key])) ||
-      !Array.isArray(value.series) || !value.series.every(fundPoint)) return false;
-  const series = value.series as Array<{ collectedAt: string }>;
-  // 交易日未确认时仅保留实际源值，不将采集日期猜作交易日或拼接曲线。
-  if (tradeDate === null) return series.length === 0;
-  if (chinaDate(new Date(value.latest.collectedAt as string)) !== tradeDate ||
-      series.some((point) => chinaDate(new Date(point.collectedAt)) !== tradeDate)) return false;
-  return series.every((point, index) =>
-    index === 0 || Date.parse(point.collectedAt) > Date.parse(series[index - 1]!.collectedAt));
+  if (!record(value) || Object.keys(value).length !== 2 ||
+      value.source !== "THS_INDIVIDUAL_AGGREGATE" || !record(value.latest)) return false;
+  const { collectedAt, inflow, outflow, riseCount, fallCount, flatCount, stockCount } = value.latest;
+  return Object.keys(value.latest).length === 7 && timestamp(collectedAt) &&
+    finiteNumber(inflow) && finiteNumber(outflow) &&
+    count(riseCount) && count(fallCount) && count(flatCount) && count(stockCount) &&
+    riseCount + fallCount + flatCount === stockCount &&
+    (tradeDate === null || chinaDate(new Date(collectedAt)) === tradeDate);
 }
 
 function coreIndexData(value: unknown, tradeDate: string | null): boolean {
@@ -92,15 +83,19 @@ function validModule(value: unknown, kind: "sectors" | "fund" | "indices", secto
     Array.isArray(value.data.items) && value.data.items.every((item) => sectorItem(item, sectorType!));
 }
 
+const marketModules = new Map<string, (value: unknown) => boolean>([
+  ["industrySectors", (value) => validModule(value, "sectors", "industry")],
+  ["conceptSectors", (value) => validModule(value, "sectors", "concept")],
+  ["marketFundFlow", (value) => validModule(value, "fund")],
+  ["coreIndices", (value) => validModule(value, "indices")],
+]);
+
 export function parseMarketSnapshot(value: unknown): MarketDashboardSnapshot {
   if (!record(value) || value.schemaVersion !== 1 || !timestamp(value.generatedAt) ||
       !(value.snapshotId == null || typeof value.snapshotId === "string" && value.snapshotId.length > 0) ||
       value.provider !== "akshare" || !record(value.modules) ||
-      Object.keys(value.modules).some((key) => !["industrySectors", "conceptSectors", "marketFundFlow", "coreIndices"].includes(key)) ||
-      !validModule(value.modules.industrySectors, "sectors", "industry") ||
-      !validModule(value.modules.conceptSectors, "sectors", "concept") ||
-      !validModule(value.modules.marketFundFlow, "fund") ||
-      (value.modules.coreIndices !== undefined && !validModule(value.modules.coreIndices, "indices"))) {
+      !Object.keys(value.modules).length ||
+      !Object.entries(value.modules).every(([key, module]) => marketModules.get(key)?.(module))) {
     throw new Error("市场快照结构或版本无效");
   }
   return { ...value, snapshotId: value.snapshotId ?? null } as unknown as MarketDashboardSnapshot;
@@ -115,7 +110,7 @@ export function applyMarketPatch(current: MarketDashboardSnapshot, value: unknow
   if (value.baseSnapshotId !== current.snapshotId ||
       Date.parse(value.generatedAt as string) < Date.parse(current.generatedAt)) throw new Error("市场增量版本不连续");
   const keys = Object.keys(value.modules);
-  if (keys.some((key) => !["industrySectors", "conceptSectors", "marketFundFlow", "coreIndices"].includes(key))) {
+  if (keys.some((key) => !marketModules.has(key))) {
     throw new Error("市场增量模块无效");
   }
   return parseMarketSnapshot({ ...current, snapshotId: value.snapshotId,

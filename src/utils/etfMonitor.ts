@@ -83,15 +83,15 @@ function quoteValue(value: unknown): EtfQuote {
 function allocationValue(value: unknown): EtfAssetAllocation | null {
   if (value === null) return null;
   const report = record(value);
-  if (report.source !== "XQ_DANJUAN" || !Array.isArray(report.categories)) throw new Error("ETF 资产配置格式无效");
+  if (report.source !== "XQ_DANJUAN" || !Array.isArray(report.categories)) throw new Error("ETF 资产类别占比格式无效");
   const requestedReportPeriod = nullableDate(report.requestedReportPeriod);
   const collectedAt = nullableTime(report.collectedAt);
-  if (!requestedReportPeriod || !collectedAt) throw new Error("ETF 资产配置日期无效");
+  if (!requestedReportPeriod || !collectedAt) throw new Error("ETF 资产类别占比日期无效");
   const categories = report.categories.map((raw: unknown) => {
     const item = record(raw);
     if (typeof item.category !== "string" || !item.category.trim() ||
         typeof item.percent !== "number" || !Number.isFinite(item.percent) || item.percent < 0 || item.percent > 100) {
-      throw new Error("ETF 资产配置类别无效");
+      throw new Error("ETF 资产类别占比类别无效");
     }
     return { category: item.category, percent: item.percent };
   });
@@ -101,15 +101,14 @@ function allocationValue(value: unknown): EtfAssetAllocation | null {
 function parseItem(value: unknown, xqEnabled: boolean, previous?: EtfMonitorItem): EtfMonitorItem {
   const item = record(value);
   if (item.assetAllocationStatus != null && (typeof item.assetAllocationStatus !== "string" || !ALLOCATION_STATUSES.has(item.assetAllocationStatus))) {
-    throw new Error("ETF 资产配置状态无效");
+    throw new Error("ETF 资产类别占比状态无效");
   }
   const symbol = item.symbol;
   if (typeof symbol !== "string" || !SYMBOL.test(symbol) || item.code !== symbol.slice(2) ||
       item.market !== symbol.slice(0, 2) || typeof item.name !== "string" || !item.name.trim() ||
       typeof item.sortOrder !== "number" || !Number.isInteger(item.sortOrder) || item.sortOrder < 0 ||
       !DATA_STATUSES.has(String(item.dataStatus)) || typeof item.closeConfirmed !== "boolean" ||
-      item.fundFlowStatus !== "NO_RELIABLE_SOURCE" || !Array.isArray(item.series) ||
-      !Array.isArray(item.fundSeries) || item.fundSeries.length !== 0) throw new Error("ETF 监控条目无效");
+      !Array.isArray(item.series)) throw new Error("ETF 监控条目无效");
   const effectiveTradeDate = nullableDate(item.effectiveTradeDate);
   const quote = item.quote === null ? null : quoteValue(item.quote);
   if (quote?.tradeDate && effectiveTradeDate && quote.tradeDate !== effectiveTradeDate) {
@@ -125,18 +124,17 @@ function parseItem(value: unknown, xqEnabled: boolean, previous?: EtfMonitorItem
     previousTime = Date.parse(collectedAt);
     return { collectedAt, price: point.price };
   });
-  // 行情补丁不重复发送静态资产配置；资料变化由 resync 重新读取全量。
+  // 行情补丁不重复发送静态资产类别占比；资料变化由 resync 重新读取全量。
   const allocation = item.assetAllocation === undefined && previous
     ? previous.assetAllocation : allocationValue(item.assetAllocation ?? null);
-  if (!xqEnabled && allocation) throw new Error("雪球关闭时 ETF 资产配置必须隐藏");
+  if (!xqEnabled && allocation) throw new Error("雪球关闭时 ETF 资产类别占比必须隐藏");
   if (xqEnabled && item.assetAllocationStatus === "AVAILABLE" && !allocation?.categories.length) {
-    throw new Error("ETF 资产配置可用状态缺少有效报告");
+    throw new Error("ETF 资产类别占比可用状态缺少有效报告");
   }
   return {
     symbol, code: item.code as string, name: item.name as string,
     market: item.market as EtfMonitorItem["market"], sortOrder: item.sortOrder,
-    profile: profileValue(item.profile), quote, series, fundSeries: [],
-    fundFlowStatus: "NO_RELIABLE_SOURCE", effectiveTradeDate,
+    profile: profileValue(item.profile), quote, series, effectiveTradeDate,
     dataStatus: item.dataStatus as EtfMonitorItem["dataStatus"], closeConfirmed: item.closeConfirmed,
     assetAllocation: allocation,
     assetAllocationStatus: !xqEnabled ? "DISABLED" : item.assetAllocationStatus === undefined
@@ -145,10 +143,10 @@ function parseItem(value: unknown, xqEnabled: boolean, previous?: EtfMonitorItem
 }
 
 export function etfAllocationMessage(item: EtfMonitorItem): string {
-  if (item.assetAllocationStatus === "DISABLED") return "雪球采集授权关闭，资产配置暂不公开。";
-  if (item.assetAllocationStatus === "NOT_SYNCED") return "资产配置尚未同步，暂无有效报告。";
-  if (item.assetAllocationStatus == null) return "资产配置状态未知，请核对已有报告的实际采集时间。";
-  return "已取得有效资产配置报告。";
+  if (item.assetAllocationStatus === "DISABLED") return "雪球采集授权关闭，资产类别占比暂不公开。";
+  if (item.assetAllocationStatus === "NOT_SYNCED") return "资产类别占比尚未同步，暂无有效报告。";
+  if (item.assetAllocationStatus == null) return "资产类别占比状态未知，请核对已有报告的实际采集时间。";
+  return "已取得有效资产类别占比报告。";
 }
 
 export function parseEtfMonitorDashboard(value: unknown): EtfMonitorDashboard {

@@ -106,7 +106,7 @@ function formatPrice(value: number | null | undefined, signed = false): string {
       <EtfQuoteTips />
       <p v-if="loadError" class="etf-error" role="alert">{{ dashboard ? "保留上次快照，更新可能延迟：" : "ETF 快照不可用：" }}{{ loadError }}</p>
     </div>
-    <p v-if="dashboard && !dashboard.xqEnabled" class="etf-notice">雪球资料采集关闭，资产配置不公开；新浪 ETF 行情仍可查看。</p>
+    <p v-if="dashboard && !dashboard.xqEnabled" class="etf-notice">雪球资料采集关闭，资产类别占比暂不公开；新浪 ETF 行情仍可查看。</p>
     <div v-if="loading && !dashboard" class="etf-empty">正在读取 ETF 快照…</div>
     <div v-else-if="!etfs.length" class="etf-empty"><span>{{ dashboard ? "尚未启用 ETF 监控" : "暂无 ETF 监控快照" }}</span><el-button v-if="canViewConfig" :icon="Setting" :loading="configOpening" @click="openConfig">配置管理</el-button></div>
     <div v-else ref="list" class="etf-grid">
@@ -140,9 +140,8 @@ function formatPrice(value: number | null | undefined, signed = false): string {
           <p v-else>暂无实际价格采样点</p>
           <details v-if="item.series.length"><summary>查看价格采样表</summary><div class="etf-table-scroll"><table><thead><tr><th>采集时间</th><th>交易价格 · 元</th></tr></thead><tbody><tr v-for="point in item.series" :key="point.collectedAt"><td>{{ shanghaiTime(point.collectedAt) }}</td><td>{{ formatPrice(point.price) }}</td></tr></tbody></table></div></details>
         </div>
-        <div class="etf-section"><h3>ETF 资金净流入走势</h3><p>资金流暂未支持，暂无可靠非东财来源。</p></div>
         <div class="etf-section">
-          <h3>资产配置 <small>类别占比，不是成分股持仓</small></h3>
+          <h3>资产类别占比</h3>
           <p class="etf-allocation-status" role="status">{{ etfAllocationMessage(item) }}</p>
           <template v-if="item.assetAllocation && item.assetAllocationStatus !== 'DISABLED'">
             <p>请求报告期 {{ item.assetAllocation.requestedReportPeriod }} · 来源 雪球基金 · 采集 {{ shanghaiTime(item.assetAllocation.collectedAt) }}</p>
