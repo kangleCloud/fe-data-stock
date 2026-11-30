@@ -29,13 +29,13 @@ export interface RiskResourceSummary {
 export interface RiskConnection { host: string; port: number; username: string; password?: string }
 export interface RiskManagedConnection { host: string; port: number; username: string; passwordConfigured: boolean }
 export interface RiskTargetInput {
-  targetId: string | null; version: null; alias: string; type: "LOCAL" | "REMOTE";
+  targetId: string | null; alias: string; type: "LOCAL" | "REMOTE";
   enabled: boolean; intervalSeconds: number; collectorId: string;
   connection: RiskConnection | null;
 }
 export interface RiskManagedTarget extends Omit<RiskTargetInput, "connection"> { targetId: string; connection: RiskManagedConnection | null }
 export interface RiskMapServerInput {
-  id: string | null; version: null; name: string; publicIp: string;
+  id: string | null; name: string; publicIp: string;
   longitude: string | null; latitude: string | null; coordinateSystem: "WGS84" | "GCJ02" | null;
   locationSource: "MANUAL" | "AMAP"; enabled: boolean;
 }

@@ -90,12 +90,15 @@ const marketModules = new Map<string, (value: unknown) => boolean>([
   ["coreIndices", (value) => validModule(value, "indices")],
 ]);
 
+function validModules(modules: Record<string, unknown>): modules is MarketDashboardSnapshot["modules"] {
+  return Object.entries(modules).every(([key, module]) => marketModules.get(key)?.(module));
+}
+
 export function parseMarketSnapshot(value: unknown): MarketDashboardSnapshot {
   if (!record(value) || value.schemaVersion !== 1 || !timestamp(value.generatedAt) ||
       !(value.snapshotId == null || typeof value.snapshotId === "string" && value.snapshotId.length > 0) ||
       value.provider !== "akshare" || !record(value.modules) ||
-      !Object.keys(value.modules).length ||
-      !Object.entries(value.modules).every(([key, module]) => marketModules.get(key)?.(module))) {
+      !Object.keys(value.modules).length || !validModules(value.modules)) {
     throw new Error("市场快照结构或版本无效");
   }
   return { ...value, snapshotId: value.snapshotId ?? null } as unknown as MarketDashboardSnapshot;
@@ -108,11 +111,10 @@ export function applyMarketPatch(current: MarketDashboardSnapshot, value: unknow
   if (value.snapshotId === current.snapshotId) return "duplicate";
   // 同轮模块可共享秒级生成时间，连续性仍以 baseSnapshotId 为准。
   if (value.baseSnapshotId !== current.snapshotId ||
-      Date.parse(value.generatedAt as string) < Date.parse(current.generatedAt)) throw new Error("市场增量版本不连续");
-  const keys = Object.keys(value.modules);
-  if (keys.some((key) => !marketModules.has(key))) {
+      Date.parse(value.generatedAt) < Date.parse(current.generatedAt)) throw new Error("市场增量版本不连续");
+  if (!validModules(value.modules)) {
     throw new Error("市场增量模块无效");
   }
-  return parseMarketSnapshot({ ...current, snapshotId: value.snapshotId,
-    generatedAt: value.generatedAt, modules: { ...current.modules, ...value.modules } });
+  return { ...current, snapshotId: value.snapshotId,
+    generatedAt: value.generatedAt, modules: { ...current.modules, ...value.modules } };
 }

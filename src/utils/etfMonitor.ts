@@ -59,9 +59,13 @@ function profileValue(value: unknown): EtfProfile {
   };
 }
 
-function nullableBidAsk(value: unknown): number | null {
-  // 旧 V1 缺字段及无效买卖价按不可用处理；有效值保留原始精度。
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+function bidAskPrice(value: unknown): number | null {
+  // 采集端显式写出可空买卖价；缺键或非正数说明缓存不符合现行契约。
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error("ETF 买卖价无效");
+  }
+  return value;
 }
 
 function quoteValue(value: unknown): EtfQuote {
@@ -74,7 +78,7 @@ function quoteValue(value: unknown): EtfQuote {
     price: nullableNumber(quote.price), change: nullableNumber(quote.change),
     changePercent: nullableNumber(quote.changePercent), previousClose: nullableNumber(quote.previousClose),
     open: nullableNumber(quote.open), high: nullableNumber(quote.high), low: nullableNumber(quote.low),
-    buyPrice: nullableBidAsk(quote.buyPrice), sellPrice: nullableBidAsk(quote.sellPrice),
+    buyPrice: bidAskPrice(quote.buyPrice), sellPrice: bidAskPrice(quote.sellPrice),
     volume: nullableNumber(quote.volume), amount: nullableNumber(quote.amount),
     collectedAt: nullableTime(quote.collectedAt), status: quote.status as EtfQuote["status"],
   };
@@ -98,8 +102,7 @@ function allocationValue(value: unknown): EtfAssetAllocation | null {
   return { source: "XQ_DANJUAN", requestedReportPeriod, collectedAt, categories };
 }
 
-function parseItem(value: unknown, xqEnabled: boolean, previous?: EtfMonitorItem): EtfMonitorItem {
-  const item = record(value);
+function parseItem(item: Record<string, unknown>, xqEnabled: boolean, previous?: EtfMonitorItem): EtfMonitorItem {
   if (item.assetAllocationStatus != null && (typeof item.assetAllocationStatus !== "string" || !ALLOCATION_STATUSES.has(item.assetAllocationStatus))) {
     throw new Error("ETF 资产类别占比状态无效");
   }
@@ -156,7 +159,7 @@ export function parseEtfMonitorDashboard(value: unknown): EtfMonitorDashboard {
       typeof dashboard.xqEnabled !== "boolean" || !Array.isArray(dashboard.etfs) || dashboard.etfs.length > 10) {
     throw new Error("ETF 监控 V1 响应格式异常");
   }
-  const etfs = dashboard.etfs.map((item: unknown) => parseItem(item, dashboard.xqEnabled as boolean));
+  const etfs = dashboard.etfs.map((item: unknown) => parseItem(record(item), dashboard.xqEnabled as boolean));
   if (new Set(etfs.map((item) => item.symbol)).size !== etfs.length) throw new Error("ETF 监控代码重复");
   return { schemaVersion: 1, stateId: dashboard.stateId ?? null, xqEnabled: dashboard.xqEnabled,
     tradeDate: nullableDate(dashboard.tradeDate), etfs: etfs.sort((a, b) => a.sortOrder - b.sortOrder) };
@@ -171,19 +174,17 @@ export function applyEtfMonitorPatch(current: EtfMonitorDashboard, value: unknow
   if (patch.stateId === current.stateId) return "duplicate";
   if (patch.baseStateId !== current.stateId) throw new Error("ETF 增量版本不连续");
   const bySymbol = new Map(current.etfs.map((item) => [item.symbol, item]));
-  const changed = patch.etfs.map((raw: unknown) => {
+  const changes = new Map<string, EtfMonitorItem>();
+  for (const raw of patch.etfs) {
     const item = record(raw);
-    return parseItem(item, current.xqEnabled,
-      typeof item.symbol === "string" ? bySymbol.get(item.symbol) : undefined);
-  });
-  if (new Set(changed.map((item) => item.symbol)).size !== changed.length) throw new Error("ETF 增量代码重复");
-  for (const item of changed) {
-    const old = bySymbol.get(item.symbol);
-    if (!old || old.sortOrder !== item.sortOrder || old.code !== item.code || old.market !== item.market) {
+    const old = typeof item.symbol === "string" ? bySymbol.get(item.symbol) : undefined;
+    const change = parseItem(item, current.xqEnabled, old);
+    if (changes.has(change.symbol)) throw new Error("ETF 增量代码重复");
+    if (!old || old.sortOrder !== change.sortOrder) {
       throw new Error("ETF 配置变化，需要全量重同步");
     }
-    bySymbol.set(item.symbol, item);
+    changes.set(change.symbol, change);
   }
   return { ...current, stateId: patch.stateId,
-    etfs: current.etfs.map((item) => bySymbol.get(item.symbol)!) };
+    etfs: current.etfs.map((item) => changes.get(item.symbol) ?? item) };
 }

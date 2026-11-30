@@ -7,12 +7,13 @@ import type {
   StockSymbol,
 } from "@/types/market";
 import { PUBLIC_API_BASE_URL, request } from "@/utils/request";
+import { parseMarketSnapshot } from "@/utils/marketStream";
 import { parseStockMonitorDashboard } from "@/utils/stockMonitor";
 
 const silent = { silentError: true } as const;
 
-export function getMarketDashboardSnapshot(): Promise<MarketDashboardSnapshot> {
-  return request<MarketDashboardSnapshot>({
+export async function getMarketDashboardSnapshot(): Promise<MarketDashboardSnapshot> {
+  const content = await request<unknown>({
     url: "/market/dashboard/snapshot",
     method: "GET",
     baseURL: PUBLIC_API_BASE_URL,
@@ -20,6 +21,7 @@ export function getMarketDashboardSnapshot(): Promise<MarketDashboardSnapshot> {
     withCredentials: false,
     ...silent,
   });
+  return parseMarketSnapshot(content);
 }
 
 export async function getStockMonitorDashboard(): Promise<StockMonitorDashboard> {

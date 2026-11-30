@@ -81,7 +81,7 @@ describe("地域排行、飞线与资源展示", () => {
   });
 
   it("取最大的十二条正值并汇聚至唯一有效入口", () => {
-    const entrance: RiskDashboardMapServer = { id: "1", version: null, name: "入口", enabled: true, longitude: "120", latitude: "30", coordinateSystem: "WGS84", locationSource: "MANUAL", locationStatus: "LOCATED" };
+    const entrance: RiskDashboardMapServer = { id: "1", name: "入口", enabled: true, longitude: "120", latitude: "30", coordinateSystem: "WGS84", locationSource: "MANUAL", locationStatus: "LOCATED" };
     const geo: RiskGeo = { type: "FeatureCollection", features: [] };
     const sources: RiskAccessHeatPoint[] = Array.from({ length: 15 }, (_, index) => ({ lng: index, lat: 30 + index, count: String(index), value: index / 14, code: `place${index}`, label: String(index) }));
     const result = riskAccessTargetFlows("world", geo, [entrance], sources);
