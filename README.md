@@ -151,25 +151,25 @@ GET 轮询。已有快照时，一般连接错误的提示延迟 10 秒显示；
 - 角色管理
 - 菜单管理及角色菜单/按钮授权抽屉
 - 股票字典、资料与监控配置管理
-- ETF 字典、资料、监控配置及独立资产配置同步
+- ETF 字典、资料、监控配置及独立资产类别占比同步
 - 指数配置管理
 - 403、404和动态组件诊断页面
 
 个股与 ETF 大屏的“配置管理”分别连接 `/system/stockMonitor`、`/system/etfMonitor`，
 沿用 `system:stock-monitor:view`、`system:etf-monitor:view` 门控及既有动态菜单权限。
 管理端启停/排序、整体采集刷新与公开大屏“重新读取快照”是不同操作；公开 GET 不触发采集。
-ETF 资产配置在资料管理页单独同步，暂无可靠 ETF 资金来源时明确显示状态，不估算资金流。
+ETF 资产类别占比在资料管理页单独同步。
 
 ### 展示规则
 
 - 市场页提供核心指数、全市场资金、市场宽度、行业/概念热力图与涨跌 Top 10；热力图面积为有效企业数，Tooltip 展示来源与采集时间并转义外部文本。
-- 资金图按实际元金额选择显示单位，零轴上红、下绿、零值中性；固定采样说明收纳于 Tips。
+- 大盘资金显示最新流入、流出、交易日和采集时间，采集失败时沿用最近成功值。采集状态卡可展开查看异常原因。
 - 个股/ETF 价格曲线仅绘制真实采样，超过 180 秒或遇 null 断线，不补点、不平滑。
 - 股票、ETF 各最多 10 只；初始 4 张，接近底部按 4→8→10 本地追加。已展示卡片和 SSE 更新后的展开数量保留，搜索/URL 定位先展开目标再滚动。
-- ETF 价格与涨跌额显示三位小数，卡片包含 12 项行情指标；资料信息及资产配置独立展示。
+- ETF 价格与涨跌额显示三位小数，卡片包含 12 项行情指标；资料信息及资产类别占比独立展示。
 - 首页与登录页复用备案页脚，登录备案位于表单区域；浏览器图标引用 `public/favicon.svg`。
 
-细节见[滚动展示](docs/monitor-scroll-reveal.md)、[资金图](docs/fund-chart-display.md)、
+细节见[滚动展示](docs/monitor-scroll-reveal.md)、
 [ETF 指标](docs/etf-quote-metrics.md)、[菜单契约](docs/menu-management-contract.md)。
 
 ## 设计规范
@@ -202,11 +202,11 @@ pnpm build
 | --- | --- | --- |
 | 三大屏 | 匿名市场/个股/ETF，公开 V1 与 schemaVersion=1；首次、恢复可见、重同步、手动 GET 对齐缓存，SSE ready/patch/resync，无固定 10 秒 GET | [路由](src/router/index.ts)、[SSE 生命周期](src/composables/useSnapshotSse.ts)、[市场类型](src/types/market.ts)、[ETF 类型](src/types/etf.ts) |
 | 时效 | 源采集仍为 120 秒最小启动间隔，非完成保证；源失败、冷却及慢轮可能延后。前端读取服务端采集时间；10 秒计时器是已有快照下的一般错误提示延迟 | [SSE 错误提示](src/composables/useSnapshotSse.ts)、[时效判定](src/utils/marketSnapshot.ts)；跨端采集规则见根归档 |
-| 市场与资金 | 行业/概念热力图面积按有效企业数，涨跌 Top 10、来源及时间 Tooltip；金额按原始元值选择单位，正红负绿零中性，采样说明 Tips | [市场页](src/views/market/overview/index.vue)、[图表配置](src/charts/marketOptions.ts)、[资金 Tips](src/components/market/FundChartTips.vue) |
+| 市场与资金 | 行业/概念热力图面积按有效企业数，涨跌 Top 10、来源及时间 Tooltip；大盘最新流入与流出、交易日和采集时间 | [市场页](src/views/market/overview/index.vue)、[图表配置](src/charts/marketOptions.ts) |
 | 价格与 ETF 指标 | 价格间隔超过 180000ms 或 null 断段；ETF 价格/涨跌额三位小数及 12 指标，买卖价有限且大于零，缺失显示 — | [股票断段](src/utils/stockMonitor.ts)、[ETF 解析](src/utils/etfMonitor.ts)、[ETF 页面](src/views/market/etfMonitor/index.vue)、[ETF Tips](src/components/market/EtfQuoteTips.vue) |
 | 本地滚动与定位 | 股票/ETF 各 10 上限；4→8→10，240px 触发，仅展开已有快照；SSE/重同步/手动 GET 不折叠，配置缩减按实际数，增长保留额度；搜索/URL 展开后定位，观察器卸载清理 | [组合函数](src/composables/useMonitorReveal.ts)、[个股页](src/views/market/stockMonitor/index.vue)、[ETF 页](src/views/market/etfMonitor/index.vue) |
 | 两个配置入口 | 大屏配置管理分别进入股票/ETF 监控管理，沿用各自 view/update/refresh 权限；管理刷新可触发采集，公开 GET 仅读快照 | [股票管理](src/views/system/stockMonitor/index.vue)、[ETF 管理](src/views/system/etfMonitor/index.vue)、[股票 API](src/api/market.ts)、[ETF API](src/api/etf.ts) |
-| ETF 资产配置 | 资料管理单独按 symbol/reportPeriod 同步；行情 patch 缺资产配置时保留既有资料，资料变更通过 resync 读取全量。资金状态 NO_RELIABLE_SOURCE，不估算 | [资料管理](src/views/system/etfProfile/index.vue)、[API](src/api/etf.ts)、[解析](src/utils/etfMonitor.ts) |
+| ETF 资产类别占比 | 资料管理单独按 symbol/reportPeriod 同步；行情 patch 缺资产类别占比时保留既有资料，资料变更通过 resync 读取全量。 | [资料管理](src/views/system/etfProfile/index.vue)、[API](src/api/etf.ts)、[解析](src/utils/etfMonitor.ts) |
 | 菜单与授权 | 既有动态菜单/按钮权限，授权 Map 修改通过 triggerRef(selection) 更新真实 ElTree，保留树实例与交互状态 | [授权抽屉](src/components/MenuGrantDrawer.vue)、[菜单页](src/views/system/sysMenu/index.vue)、[权限存储](src/stores/permission.ts) |
 | 入口与生产前缀 | 首页与登录复用备案页脚；生产 API 为 /admin/api 与 /openapi/api，路由 history 使用 BASE_URL，静态前缀由构建配置决定 | [首页](src/views/entry/index.vue)、[登录](src/views/login/index.vue)、[页脚](src/components/BeianFooter.vue)、[生产环境](.env.production)、[Vite](vite.config.ts) |
 

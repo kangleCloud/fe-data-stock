@@ -50,7 +50,7 @@ import BeianFooter from "@/components/BeianFooter.vue";
           <span class="home-option__copy">
             <small>公开查看</small>
             <strong>ETF 监控</strong>
-            <span>查看最多 10 只 ETF 的行情、实际采样走势与资产配置。</span>
+            <span>查看最多 10 只 ETF 的行情、价格走势与资产类别占比。</span>
           </span>
           <ArrowRight class="home-option__arrow" />
         </RouterLink>

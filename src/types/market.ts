@@ -37,25 +37,19 @@ export interface SnapshotSectorData {
   items: SnapshotSectorItem[];
 }
 
-export interface SnapshotFundPoint {
+export interface SnapshotFundLatest {
   collectedAt: string;
-  inflow: number | null;
-  outflow: number | null;
-  netAmount: number | null;
-}
-
-export interface SnapshotFundLatest extends SnapshotFundPoint {
-  riseCount: number | null;
-  fallCount: number | null;
-  flatCount: number | null;
-  stockCount: number | null;
+  inflow: number;
+  outflow: number;
+  riseCount: number;
+  fallCount: number;
+  flatCount: number;
+  stockCount: number;
 }
 
 export interface SnapshotFundFlow {
   source: "THS_INDIVIDUAL_AGGREGATE";
-  reconciledFromLegacy: boolean;
   latest: SnapshotFundLatest;
-  series: SnapshotFundPoint[];
 }
 
 export interface SnapshotCoreIndexPoint {
@@ -92,9 +86,9 @@ export interface MarketDashboardSnapshot {
   snapshotId: string | null;
   generatedAt: string;
   modules: {
-    industrySectors: SnapshotModule<SnapshotSectorData>;
-    conceptSectors: SnapshotModule<SnapshotSectorData>;
-    marketFundFlow: SnapshotModule<SnapshotFundFlow>;
+    industrySectors?: SnapshotModule<SnapshotSectorData>;
+    conceptSectors?: SnapshotModule<SnapshotSectorData>;
+    marketFundFlow?: SnapshotModule<SnapshotFundFlow>;
     coreIndices?: SnapshotModule<SnapshotCoreIndices>;
   };
 }
@@ -141,15 +135,6 @@ export interface StockPricePoint {
   price: number;
 }
 
-export interface StockFundPoint {
-  collectedAt: string;
-  inflow: number | null;
-  outflow: number | null;
-  netAmount: number | null;
-}
-
-export type StockFundFlowStatus = "AVAILABLE" | "STALE" | "NO_DATA" | "DISABLED";
-
 export interface StockMonitorStock extends StockSymbol {
   sortOrder: number;
   effectiveTradeDate: string | null;
@@ -158,9 +143,6 @@ export interface StockMonitorStock extends StockSymbol {
   profile: StockProfile;
   quote: StockQuote;
   series: StockPricePoint[];
-  fundSeries: StockFundPoint[];
-  fundFlowStatus: StockFundFlowStatus | null;
-  fundFlowMessage: string | null;
 }
 
 export interface StockMonitorDashboard {

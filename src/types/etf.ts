@@ -1,5 +1,5 @@
 import type { PageQuery } from "@/types/api";
-import type { StockDataStatus, StockFundPoint, StockMarket } from "@/types/market";
+import type { StockDataStatus, StockMarket } from "@/types/market";
 
 export interface EtfSymbol {
   symbol: string;
@@ -65,8 +65,6 @@ export interface EtfMonitorItem extends EtfSymbol {
   profile: EtfProfile;
   quote: EtfQuote | null;
   series: EtfPricePoint[];
-  fundSeries: StockFundPoint[];
-  fundFlowStatus: "NO_RELIABLE_SOURCE";
   effectiveTradeDate: string | null;
   dataStatus: Exclude<StockDataStatus, "DISABLED">;
   closeConfirmed: boolean;
