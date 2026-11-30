@@ -1,0 +1,346 @@
+<script setup lang="ts">
+import { ChatDotRound, CircleCheck, RefreshRight, Warning } from "@element-plus/icons-vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
+
+import type { QuantJob, QuantRecord, QuantResultValue, QuantSection } from "@/types/quant";
+import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, QUANT_STRATEGIES } from "@/utils/quant";
+
+const BaseChart = defineAsyncComponent(() => import("@/components/market/BaseChart.vue"));
+
+const props = defineProps<{
+  job: QuantJob;
+  rows: QuantRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  section: QuantSection;
+  rowsBusy: boolean;
+  rowsError: string;
+  canRun: boolean;
+  replayBusy: boolean;
+  replayError: string;
+  phaseMode?: boolean;
+}>();
+
+const emit = defineEmits<{
+  sectionChange: [section: QuantSection];
+  pageChange: [page: number];
+  reloadRows: [];
+  analyze: [jobId: string];
+  replay: [];
+}>();
+
+const jobSections: Record<QuantJob["kind"], ReadonlyArray<{ key: QuantSection; label: string }>> = {
+  COLLECT: [{ key: "coverage", label: "数据覆盖" }, { key: "marketData", label: "行情明细" }],
+  RESEARCH: [{ key: "candidates", label: "隔夜候选" }, { key: "factors", label: "因子明细" }, { key: "coverage", label: "数据覆盖" }],
+  BACKTEST: [{ key: "equity", label: "净值记录" }, { key: "trades", label: "交易明细" }, { key: "orders", label: "委托与未成交" }],
+  AI_ANALYSIS: [],
+};
+const phaseNames: Record<string, string> = { sampleIn: "样本内", validation: "验证", sampleOut: "样本外" };
+const statusNames: Record<string, string> = {
+  AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用", INVALID: "无效",
+  FILLED: "已成交", UNFILLED: "未成交", BUY: "买入", SELL: "卖出",
+  STOCK: "股票", ETF: "ETF", INDEX: "指数", DAILY: "日线", MINUTE: "分钟 K 线", TRADES: "日内成交",
+  ...phaseNames, ...QUANT_STRATEGIES,
+};
+const metricNames: Record<string, string> = {
+  totalReturn: "扣费后收益", annualizedReturn: "年化收益", benchmarkReturn: "基准收益", excessReturn: "超额收益",
+  maxDrawdown: "最大回撤", recoveryDays: "恢复天数", turnover: "换手", annualizedVolatility: "年化波动率",
+  sharpe: "夏普比率", fees: "交易费用", trades: "交易次数", tradeCount: "交易次数",
+  unfilledOrders: "未成交笔数", profitLossRatio: "盈亏比",
+};
+const percentFields = new Set([
+  "totalReturn", "annualizedReturn", "benchmarkReturn", "excessReturn", "maxDrawdown", "turnover", "annualizedVolatility",
+  "returnRate", "drawdown", "percentile", "weight",
+]);
+
+const fieldNames: Record<string, string> = {
+  asOf: "研究日期", signalAt: "信号截止", assetType: "资产", symbol: "证券代码", group: "可比组", strategy: "策略",
+  dataType: "数据类型", tradeDate: "交易日期", startDate: "覆盖开始", endDate: "覆盖结束", rowCount: "记录数",
+  coverageFrom: "实际首条记录", coverageTo: "实际末条记录",
+  dataVersion: "数据版本", factorVersion: "因子版本", candidateCount: "可比池标的", eligibleCount: "合格候选",
+  benchmark: "基准", status: "状态", reason: "说明", rank: "名次", score: "综合分", eligible: "入选",
+  factor: "因子", value: "数值", phase: "验证区间", date: "日期", time: "时间", side: "方向",
+  buyDate: "买入日期", sellDate: "卖出日期", price: "价格", shares: "数量", fee: "费用",
+  buyPrice: "买价", sellPrice: "卖价", pnl: "盈亏", returnRate: "收益率", equity: "组合净值", drawdown: "回撤",
+  benchmarkClose: "基准收盘", cash: "现金", paused: "暂停买入", open: "开盘", high: "最高", low: "最低",
+  close: "收盘", volume: "成交量", amount: "成交额", turnover: "换手率", model: "模型", resultJobId: "来源任务", provider: "服务商",
+  key: "证据", id: "编号", replayedFromJobId: "原任务", day: "时间", ticktime: "成交时间", direction: "成交方向", prev_price: "前一笔价格",
+};
+
+const summaryFields: Record<QuantJob["kind"], string[]> = {
+  COLLECT: ["dataType", "tradeDate", "startDate", "endDate", "coverageFrom", "coverageTo", "rowCount", "dataVersion"],
+  RESEARCH: ["asOf", "signalAt", "candidateCount", "eligibleCount", "dataVersion", "factorVersion", "replayedFromJobId"],
+  BACKTEST: ["assetType", "group", "strategy", "dataVersion", "factorVersion", "replayedFromJobId"],
+  AI_ANALYSIS: ["model", "resultJobId"],
+};
+
+const tableFields: Record<QuantSection, string[]> = {
+  coverage: ["symbol", "assetType", "group", "status", "startDate", "endDate", "rowCount", "reason"],
+  candidates: ["symbol", "assetType", "group", "strategy", "rank", "score", "eligible", "reason"],
+  factors: ["symbol", "group", "factor", "value", "status"],
+  orders: ["phase", "date", "symbol", "side", "status", "price", "shares", "fee", "reason"],
+  trades: ["phase", "symbol", "buyDate", "sellDate", "buyPrice", "sellPrice", "shares", "pnl", "returnRate"],
+  equity: ["phase", "date", "equity", "value", "benchmarkClose", "cash", "drawdown", "paused"],
+  marketData: ["symbol", "assetType", "time", "open", "high", "low", "close", "price", "volume", "amount", "turnover", "direction"],
+};
+
+const factorNames: Record<string, string> = {
+  return_5d: "5 日动量", relative_20d: "20 日相对强度", relative_60d: "60 日相对强度", relative_120d: "120 日相对强度",
+  trend_60d: "60 日趋势", trend_120d: "120 日趋势", amount_20d: "20 日平均成交额",
+  volatility_20d: "20 日波动率", volatility_60d: "60 日波动率", zero_amount_days_20d: "20 日零成交天数",
+};
+const selectedPhase = ref("sampleOut");
+const localPage = ref(1);
+watch(() => props.job.jobId, () => { selectedPhase.value = "sampleOut"; localPage.value = 1; });
+watch(() => props.section, () => { localPage.value = 1; });
+const result = computed(() => props.job.result);
+const sections = computed(() => jobSections[props.job.kind]);
+const summary = computed(() => summaryFields[props.job.kind].flatMap((key) => {
+  const value = result.value?.[key];
+  const label = props.job.kind === "COLLECT" && key === "startDate" ? "请求开始日期"
+    : props.job.kind === "COLLECT" && key === "endDate" ? "请求结束日期" : fieldNames[key] ?? key;
+  return value === undefined || value === null ? [] : [{ key, label, value: formatValue(value, key) }];
+}));
+const reasons = computed(() => readStrings(result.value?.reasons));
+const limitations = computed(() => readStrings(result.value?.limitations));
+const references = computed(() => Array.isArray(result.value?.references)
+  ? result.value.references.map(referenceText).filter(Boolean) : []);
+const phases = computed(() => Object.entries(phaseNames).flatMap(([key, label]) => {
+  const phase = record(result.value?.phases)?.[key];
+  const values = record(phase);
+  const metrics = record(values?.metrics);
+  return !values ? [] : [{
+    key, label,
+    status: statusNames[String(values.status)] ?? String(values.status ?? "—"),
+    reasons: readStrings(values.reasons),
+    figures: Object.entries(metrics ?? {}).map(([field, value]) => ({ field, label: metricNames[field] ?? field, value: formatValue(value, field) })),
+  }];
+}));
+const currentPhase = computed(() => phases.value.find((phase) => phase.key === selectedPhase.value));
+const phaseRows = computed(() => props.phaseMode ? props.rows.filter((row) => row.phase === selectedPhase.value) : props.rows);
+const displayedRows = computed(() => props.phaseMode
+  ? phaseRows.value.slice((localPage.value - 1) * props.pageSize, localPage.value * props.pageSize) : props.rows);
+const displayedTotal = computed(() => props.phaseMode ? phaseRows.value.length : props.total);
+
+function selectPhase(key: string): void {
+  selectedPhase.value = key;
+  localPage.value = 1;
+  if (props.section !== "equity") emit("sectionChange", "equity");
+}
+
+function changePage(page: number): void {
+  if (props.phaseMode) localPage.value = page;
+  else emit("pageChange", page);
+}
+
+const curve = computed(() => {
+  if (!props.phaseMode || props.section !== "equity" || currentPhase.value?.status === "无效") return undefined;
+  const points = phaseRows.value.filter((row) => typeof row.date === "string" && typeof row.value === "number" && Number.isFinite(row.value));
+  const first = points[0];
+  if (points.length < 2 || typeof first?.value !== "number" || first.value <= 0) return undefined;
+  const base = first.value;
+  const benchmark = first.benchmarkClose;
+  return {
+    tooltip: { trigger: "axis", valueFormatter: (value: number) => formatValue(value, "returnRate") },
+    legend: { data: ["组合", "基准"] },
+    grid: { left: 62, right: 18, top: 34, bottom: 34 },
+    xAxis: { type: "category", data: points.map((point) => point.date), axisLabel: { hideOverlap: true } },
+    yAxis: { type: "value", axisLabel: { formatter: (value: number) => formatValue(value, "returnRate") } },
+    series: [
+      { name: "组合", type: "line", showSymbol: false, data: points.map((point) => Number(point.value) / base - 1) },
+      { name: "基准", type: "line", showSymbol: false, lineStyle: { type: "dashed" },
+        data: points.map((point) => typeof benchmark === "number" && benchmark > 0 && typeof point.benchmarkClose === "number"
+          ? point.benchmarkClose / benchmark - 1 : null) },
+    ],
+  };
+});
+const columns = computed(() => {
+  const configured = tableFields[props.section];
+  return configured.filter((key) => !(props.phaseMode && key === "phase") && displayedRows.value.some((row) => Object.hasOwn(row, key)));
+});
+const eligibleForAi = computed(() => props.canRun && props.job.status === "SUCCEEDED" && !!result.value
+  && props.job.kind !== "AI_ANALYSIS");
+const replayKind = computed(() => props.job.status === "SUCCEEDED" && (props.job.kind === "RESEARCH" || props.job.kind === "BACKTEST"));
+const replayAvailable = computed(() => props.canRun && replayKind.value && result.value?.replayable === true);
+const replayExpired = computed(() => replayKind.value && result.value?.replayable === false);
+
+function record(value: QuantResultValue | undefined): QuantRecord | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+
+function readStrings(value: QuantResultValue | undefined): string[] {
+  if (typeof value === "string") return value ? [value] : [];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && !!item) : [];
+}
+
+function referenceText(value: QuantResultValue): string {
+  if (typeof value === "string") return value;
+  const fields = record(value);
+  if (!fields) return "";
+  return Object.entries(fields)
+    .filter(([, item]) => item !== null && item !== undefined && typeof item !== "object")
+    .map(([key, item]) => `${fieldNames[key] ?? key} · ${formatValue(item, key)}`).join(" · ");
+}
+
+function getComponents(row: QuantRecord): QuantRecord[] {
+  return Array.isArray(row.components) ? row.components.flatMap((item) => {
+    const component = record(item);
+    return component ? [component] : [];
+  }) : [];
+}
+
+function formatValue(value: QuantResultValue | undefined, field = ""): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (typeof value === "number") {
+    if (percentFields.has(field)) return new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 }).format(value);
+    return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: field === "score" ? 4 : 6 }).format(value);
+  }
+  if (typeof value !== "string") return "—";
+  if (field === "signalAt") return formatQuantTime(value);
+  if (field === "coverageFrom" || field === "coverageTo") return value.replace("T", " ");
+  if (field === "factor") return factorNames[value] ?? value;
+  return statusNames[value] ?? value;
+}
+</script>
+
+<template>
+  <section class="quant-detail" aria-labelledby="quant-detail-title">
+    <div class="quant-detail-heading">
+      <div class="quant-detail-key">
+        <h2 id="quant-detail-title">{{ QUANT_KINDS[job.kind] }}</h2>
+        <code>{{ job.jobId }}</code>
+      </div>
+      <div v-if="eligibleForAi || replayAvailable" class="quant-detail-actions">
+        <el-button v-if="replayAvailable" :icon="RefreshRight" :loading="replayBusy" @click="emit('replay')">按原版本重跑</el-button>
+        <el-button v-if="eligibleForAi" :icon="ChatDotRound" @click="emit('analyze', job.jobId)">申请 AI 解读</el-button>
+      </div>
+    </div>
+    <dl class="quant-detail-status">
+      <div><dt>任务状态</dt><dd>{{ QUANT_STATUSES[job.status] }}</dd></div>
+      <div><dt>结果质量</dt><dd>{{ formatValue(job.quality, "status") }}</dd></div>
+      <div><dt>更新时间</dt><dd>{{ formatQuantTime(job.updatedAt) }}</dd></div>
+    </dl>
+
+    <p v-if="job.error" class="quant-notice quant-notice-danger" role="alert"><el-icon><Warning /></el-icon>{{ job.error }}</p>
+    <p v-else-if="job.status === 'QUEUED' || job.status === 'RUNNING'" class="quant-notice" role="status">任务处理中，结果将在完成后显示。</p>
+
+    <p v-if="replayError" class="quant-notice quant-notice-danger" role="alert"><el-icon><Warning /></el-icon>{{ replayError }}</p>
+    <p v-if="replayExpired" class="quant-notice">原始输入已到期或不可用，历史结果仍可查阅。</p>
+
+    <dl v-if="summary.length" class="quant-summary">
+      <div v-for="item in summary" :key="item.key">
+        <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+      </div>
+    </dl>
+
+    <ul v-if="reasons.length" class="quant-reasons" aria-label="结果质量说明">
+      <li v-for="(reason, index) in reasons" :key="index">{{ reason }}</li>
+    </ul>
+
+    <div v-if="phases.length" class="quant-phases">
+      <div v-if="phaseMode" class="quant-section-actions" role="group" aria-label="回测区间">
+        <el-button v-for="phase in phases" :key="phase.key" :aria-pressed="phase.key === selectedPhase" :type="phase.key === selectedPhase ? 'primary' : 'default'" @click="selectPhase(phase.key)">{{ phase.label }}</el-button>
+      </div>
+      <section v-for="phase in (phaseMode ? phases.filter((item) => item.key === selectedPhase) : phases)" :key="phase.key" class="quant-phase">
+        <div class="quant-phase-heading"><h3>{{ phase.label }}</h3><span>{{ phase.status }}</span></div>
+        <dl v-if="phase.figures.length" class="quant-phase-metrics">
+          <div v-for="figure in phase.figures" :key="figure.field"><dt>{{ figure.label }}</dt><dd>{{ figure.value }}</dd></div>
+        </dl>
+        <ul v-if="phase.reasons.length" class="quant-reasons"><li v-for="(reason, index) in phase.reasons" :key="index">{{ reason }}</li></ul>
+      </section>
+    </div>
+
+    <section v-if="job.kind === 'AI_ANALYSIS' && result" class="quant-ai" aria-label="AI 解读">
+      <div v-if="typeof result.summary === 'string' && result.summary" class="quant-ai-summary">
+        <h3>解读摘要</h3><p>{{ result.summary }}</p>
+      </div>
+      <div v-if="limitations.length"><h3>适用限制</h3><ul><li v-for="(limit, index) in limitations" :key="index">{{ limit }}</li></ul></div>
+      <div v-if="references.length"><h3>引用证据</h3><ul><li v-for="(reference, index) in references" :key="index">{{ reference }}</li></ul></div>
+    </section>
+
+    <section v-if="sections.length && job.status === 'SUCCEEDED' && (!phaseMode || currentPhase?.status !== '无效')" class="quant-data-section" aria-label="结果明细">
+      <div class="quant-section-actions" role="group" aria-label="结果明细类型">
+        <el-button
+          v-for="tab in sections" :key="tab.key" :type="tab.key === section ? 'primary' : 'default'"
+          :plain="tab.key === section" :aria-pressed="tab.key === section" @click="emit('sectionChange', tab.key)"
+        >
+          {{ tab.label }}
+        </el-button>
+      </div>
+      <div v-if="rowsError" class="quant-notice quant-notice-danger" role="alert">
+        <el-icon><Warning /></el-icon><span>{{ rowsError }}</span><el-button text @click="emit('reloadRows')">重试</el-button>
+      </div>
+      <template v-else>
+        <BaseChart v-if="curve && !rowsBusy" :option="curve" accessible-label="所选回测区间组合与基准累计收益" height="240px" />
+        <el-table v-loading="rowsBusy" :data="displayedRows" stripe empty-text="暂无明细" class="quant-result-table">
+          <el-table-column v-if="section === 'candidates'" type="expand">
+            <template #default="{ row }">
+              <p v-if="!getComponents(row).length" class="quant-detail-empty">暂无计分项</p>
+              <ul v-else class="quant-factor-list" aria-label="分项得分">
+                <li v-for="(component, index) in getComponents(row)" :key="index">
+                  <strong>{{ formatValue(component.factor, "factor") }}</strong>
+                  <span>原始值 {{ formatValue(component.value) }}</span>
+                  <span>百分位 {{ formatValue(component.percentile, "percentile") }}</span>
+                  <span>权重 {{ formatValue(component.weight, "weight") }}</span>
+                </li>
+              </ul>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-for="field in columns" :key="field" :label="field === 'value' && section === 'equity' ? '组合净值' : fieldNames[field]"
+            :min-width="field === 'reason' ? 180 : field === 'date' || field === 'time' ? 135 : 94"
+          >
+            <template #default="{ row }">{{ formatValue(row[field], field) }}</template>
+          </el-table-column>
+          <el-table-column v-if="!columns.length" label="明细" />
+        </el-table>
+      </template>
+      <div v-if="displayedTotal > pageSize" class="quant-detail-pagination">
+        <el-pagination
+          :current-page="phaseMode ? localPage : page" :page-size="pageSize" :total="displayedTotal" :pager-count="5"
+          layout="prev, pager, next" @current-change="changePage"
+        />
+      </div>
+    </section>
+    <p v-else-if="job.status === 'SUCCEEDED' && !result" class="quant-notice"><el-icon><CircleCheck /></el-icon>任务已完成，暂无可展示结果。</p>
+  </section>
+</template>
+
+<style scoped>
+.quant-detail { display: grid; gap: 16px; min-width: 0; }
+.quant-detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.quant-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.quant-detail-actions > .el-button { margin: 0; min-height: 44px; }
+.quant-detail-key { display: grid; gap: 4px; min-width: 0; }
+.quant-detail-key h2 { margin: 0; font-size: 19px; line-height: 1.35; }
+.quant-detail-key code { color: var(--color-text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.quant-detail-status, .quant-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); margin: 0; gap: 1px; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-border); }
+.quant-detail-status div, .quant-summary div { display: grid; gap: 3px; padding: 9px 11px; min-width: 0; background: var(--color-surface-subtle); }
+.quant-detail-status dt, .quant-summary dt, .quant-phase-metrics dt { color: var(--color-text-secondary); font-size: 12px; }
+.quant-detail-status dd, .quant-summary dd, .quant-phase-metrics dd { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.quant-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-subtle); font-size: 13px; }
+.quant-notice-danger { color: var(--color-danger); }
+.quant-reasons { margin: 0; padding: 8px 12px 8px 30px; border-left: 3px solid var(--color-warning); background: var(--color-surface-subtle); color: var(--color-text); font-size: 13px; }
+.quant-reasons li + li { margin-top: 3px; }
+.quant-phases { display: grid; gap: 9px; }
+.quant-phase { overflow: hidden; display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); }
+.quant-phase-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.quant-phase-heading h3, .quant-ai h3 { margin: 0; font-size: 14px; }
+.quant-phase-heading span { color: var(--color-text-secondary); font-size: 13px; }
+.quant-phase-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px 10px; margin: 0; }
+.quant-data-section, .quant-ai { display: grid; gap: 10px; min-width: 0; }
+.quant-section-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.quant-section-actions > .el-button { margin: 0; min-height: 44px; }
+.quant-result-table { overflow: hidden; }
+.quant-factor-list { margin: 0; padding: 10px 14px; display: grid; list-style: none; gap: 6px; font-size: 12px; }
+.quant-factor-list li { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.quant-detail-empty { margin: 0; padding: 10px 14px; color: var(--color-text-secondary); }
+.quant-detail-pagination { display: flex; justify-content: flex-end; overflow: auto; }
+.quant-ai { padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.quant-ai-summary p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.quant-ai p, .quant-ai ul { margin: 4px 0 0; font-size: 14px; }
+.quant-ai ul { padding-left: 20px; }
+.quant-ai li { overflow-wrap: anywhere; }
+</style>
