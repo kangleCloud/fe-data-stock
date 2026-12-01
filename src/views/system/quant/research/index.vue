@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { DataAnalysis, Plus, Refresh } from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 
@@ -9,7 +10,7 @@ import QuantOvernight from "@/components/quant/QuantOvernight.vue";
 import { useAuthStore } from "@/stores/auth";
 import type { QuantDraft, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection } from "@/types/quant";
 import { canAccess } from "@/utils/permission";
-import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, quantRequestId, readQuantSection } from "@/utils/quant";
+import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
 
 const auth = useAuthStore();
 const canView = computed(() => canAccess(auth.permissionCodes, "system:quant:view"));
@@ -23,6 +24,7 @@ const tabs: { key: WorkspaceTab; label: string }[] = [
 const workspaceTab = ref<WorkspaceTab>("overnight");
 const homeRevision = ref(0);
 const homeJobId = ref("");
+const homeResearchDate = ref<string>();
 const aiSubmission = ref<{ job: QuantJob; resultJobId: string; symbol?: string }>();
 const coverageKind = ref<"COLLECT" | "RESEARCH">("COLLECT");
 const scopedKind = computed(() => workspaceTab.value === "backtest" ? "BACKTEST" : workspaceTab.value === "coverage" ? coverageKind.value : undefined);
@@ -56,6 +58,7 @@ let rowsVersion = 0;
 
 const formOpen = ref(false);
 const formKind = ref<QuantJobKind>("RESEARCH");
+const initialResearchDate = ref<string>();
 const sourceJobId = ref<string>();
 const sourceSymbol = ref<string>();
 const submitting = ref(false);
@@ -101,7 +104,8 @@ async function loadList(background = false): Promise<void> {
 
 async function loadRows(): Promise<void> {
   const current = detail.value;
-  if (!canView.value || current?.status !== "SUCCEEDED" || current.kind === "AI_ANALYSIS") return;
+  if (!canView.value || current?.status !== "SUCCEEDED" || current.kind === "AI_ANALYSIS"
+    || (current.kind === "RESEARCH" && current.quality === "UNAVAILABLE")) return;
   const version = ++rowsVersion;
   rowsBusy.value = true;
   rowsError.value = "";
@@ -159,7 +163,7 @@ async function loadDetail(loadInitialRows = false, background = false): Promise<
 async function selectJob(job: QuantJob, focus = false): Promise<void> {
   if (!canView.value) return;
   selectedId.value = job.jobId;
-  detail.value = undefined;
+  detail.value = job;
   section.value = workspaceTab.value === "coverage" ? "coverage" : defaultSection[job.kind];
   rowPage.value = 1;
   resetRows();
@@ -217,7 +221,7 @@ function resetWorkspace(): void {
 }
 
 function openCandidates(): void {
-  if (!detail.value) return;
+  if (!detail.value || detail.value.quality === "UNAVAILABLE") return;
   homeJobId.value = detail.value.jobId;
   switchTab("overnight");
 }
@@ -235,9 +239,16 @@ function openForm(kind: QuantJobKind = "RESEARCH", resultJobId?: string, symbol?
   if (!canRun.value || submitting.value) return;
   submissionError.value = "";
   formKind.value = kind;
+  initialResearchDate.value = workspaceTab.value === "overnight" ? homeResearchDate.value : quantResearchDate(detail.value);
+  initialResearchDate.value ??= quantResearchDate(submitted.value);
   sourceJobId.value = resultJobId;
   sourceSymbol.value = symbol;
   formOpen.value = true;
+}
+
+function keepResearchSelection(job: QuantJob, explicit: boolean): void {
+  homeResearchDate.value = quantResearchDate(job);
+  if (explicit) homeJobId.value = job.jobId;
 }
 
 function replay(): void {
@@ -259,12 +270,16 @@ async function submit(draft: QuantDraft | QuantReplayDraft): Promise<void> {
     submissionError.value = "";
   }
   try {
-    const result = await createQuantJob({ ...draft, requestId: retry.requestId });
+    const response = await createQuantJob({ ...draft, requestId: retry.requestId });
+    const result = draft.kind === "RESEARCH" && "asOf" in draft.parameters
+      ? { ...response, researchDate: response.researchDate ?? draft.parameters.asOf }
+      : response;
     retry = undefined;
     submitted.value = result;
     if (draft.kind === "AI_ANALYSIS") {
       aiSubmission.value = { job: result, resultJobId: draft.parameters.resultJobId, symbol: draft.parameters.symbol };
     }
+    if (draft.kind === "RESEARCH") keepResearchSelection(result, true);
     homeRevision.value += 1;
     formOpen.value = false;
     query.kind = undefined;
@@ -332,44 +347,53 @@ onUnmounted(() => {
       </div>
       <div class="quant-actions">
         <el-button v-if="canView" :icon="Refresh" :loading="listBusy" @click="refresh">刷新</el-button>
-        <el-button v-if="canRun" type="primary" :icon="Plus" @click="openForm(workspaceTab === 'coverage' ? 'COLLECT' : scopedKind || 'RESEARCH')">{{ workspaceTab === "overnight" ? "发起研究" : "新建申请" }}</el-button>
+        <el-button v-if="canRun" type="primary" :icon="Plus" @click="openForm(workspaceTab === 'coverage' ? 'COLLECT' : scopedKind || 'RESEARCH')">{{ workspaceTab === "overnight" ? "自定义研究" : "新建申请" }}</el-button>
       </div>
     </header>
 
-    <p v-if="submitted" class="quant-feedback" role="status">已提交{{ QUANT_KINDS[submitted.kind] }}申请<span v-if="!canView"> · {{ submitted.jobId }}</span></p>
+    <el-alert
+      v-if="submitted" type="success" show-icon :closable="false"
+      :title="quantResearchDate(submitted) ? '已提交 ' + quantResearchDate(submitted) + ' 的盘后研究申请' : '已提交' + QUANT_KINDS[submitted.kind] + '申请'"
+      :description="canView ? undefined : submitted.jobId"
+    />
     <nav v-if="canView" class="quant-tabs" aria-label="量化研究视图">
-      <button v-for="tab in tabs" :key="tab.key" type="button" :aria-pressed="workspaceTab === tab.key" @click="switchTab(tab.key)">{{ tab.label }}</button>
+      <el-button v-for="tab in tabs" :key="tab.key" text :aria-pressed="workspaceTab === tab.key" @click="switchTab(tab.key)">{{ tab.label }}</el-button>
     </nav>
     <div v-if="!canView" class="quant-no-access page-panel" role="status">当前账号没有量化任务查看权限。</div>
     <QuantOvernight
       v-else-if="workspaceTab === 'overnight'" :can-run="canRun" :revision="homeRevision" :job-id="homeJobId"
-      :ai-submission="aiSubmission" @records="switchTab('tasks')" @analyze="(id, symbol) => openForm('AI_ANALYSIS', id, symbol)"
+      :ai-submission="aiSubmission" @selection="keepResearchSelection" @records="switchTab('tasks')"
+      @custom-research="openForm()" @analyze="(id, symbol) => openForm('AI_ANALYSIS', id, symbol)"
     />
     <div v-else class="quant-workspace">
       <section class="page-panel quant-jobs" aria-labelledby="quant-list-title">
         <div class="quant-list-heading"><h2 id="quant-list-title">{{ scopedKind ? QUANT_KINDS[scopedKind] : "研究任务" }}</h2><span>{{ total }} 项</span></div>
         <div v-if="workspaceTab === 'coverage'" class="quant-tabs" aria-label="覆盖类型">
-          <button type="button" :aria-pressed="coverageKind === 'COLLECT'" @click="coverageKind = 'COLLECT'; resetWorkspace()">采集覆盖</button>
-          <button type="button" :aria-pressed="coverageKind === 'RESEARCH'" @click="coverageKind = 'RESEARCH'; resetWorkspace()">研究证据</button>
+          <el-button text :aria-pressed="coverageKind === 'COLLECT'" @click="coverageKind = 'COLLECT'; resetWorkspace()">采集覆盖</el-button>
+          <el-button text :aria-pressed="coverageKind === 'RESEARCH'" @click="coverageKind = 'RESEARCH'; resetWorkspace()">研究证据</el-button>
         </div>
         <div class="quant-filters">
-          <el-select v-if="!scopedKind" v-model="query.kind" clearable placeholder="全部类型" aria-label="筛选任务类型" @change="changeFilter">
+          <el-select size="large" v-if="!scopedKind" v-model="query.kind" clearable placeholder="全部类型" aria-label="筛选任务类型" @change="changeFilter">
             <el-option v-for="(label, key) in QUANT_KINDS" :key="key" :label="label" :value="key" />
           </el-select>
-          <el-select v-model="query.status" clearable placeholder="全部状态" aria-label="筛选任务状态" @change="changeFilter">
+          <el-select size="large" v-model="query.status" clearable placeholder="全部状态" aria-label="筛选任务状态" @change="changeFilter">
             <el-option v-for="(label, key) in QUANT_STATUSES" :key="key" :label="label" :value="key" />
           </el-select>
         </div>
         <p v-if="listError" class="quant-panel-error" role="alert">{{ listError }} <el-button text @click="loadList()">重试</el-button></p>
         <ul v-loading="listBusy" class="quant-job-list" aria-label="任务列表">
           <li v-for="job in jobs" :key="job.jobId">
-            <button class="quant-job-link" type="button" :aria-current="selectedId === job.jobId ? 'true' : undefined" :title="job.jobId" @click="selectJob(job, true)">
-              <span class="quant-job-label"><strong>{{ QUANT_KINDS[job.kind] }}</strong><time :datetime="job.createdAt">{{ formatQuantTime(job.createdAt) }}</time></span>
-              <span class="quant-job-tags">
-                <span class="quant-chip" :data-status="job.status">{{ QUANT_STATUSES[job.status] }}</span>
-                <span v-if="job.quality && qualityText[job.quality]" class="quant-chip" :data-quality="job.quality">数据{{ qualityText[job.quality] }}</span>
+            <el-button class="quant-job-link" :aria-current="selectedId === job.jobId ? 'true' : undefined" :title="job.jobId" @click="selectJob(job, true)">
+              <span class="quant-job-label">
+                <strong>{{ QUANT_KINDS[job.kind] }}</strong>
+                <span v-if="quantResearchDate(job)">研究日 <time :datetime="quantResearchDate(job)">{{ quantResearchDate(job) }}</time></span>
+                <time v-else :datetime="job.createdAt">{{ formatQuantTime(job.createdAt) }}</time>
               </span>
-            </button>
+              <span class="quant-job-tags">
+                <el-tag size="small" :type="job.status === 'FAILED' ? 'danger' : job.status === 'SUCCEEDED' ? 'success' : 'info'">{{ QUANT_STATUSES[job.status] }}</el-tag>
+                <el-tag v-if="job.quality && qualityText[job.quality]" size="small" effect="plain" :type="['LIMITED', 'UNAVAILABLE'].includes(job.quality) ? 'warning' : 'info'">数据{{ qualityText[job.quality] }}</el-tag>
+              </span>
+            </el-button>
           </li>
           <li v-if="!jobs.length && !listBusy && !listError" class="quant-empty">暂无符合条件的量化任务</li>
         </ul>
@@ -382,12 +406,12 @@ onUnmounted(() => {
 
       <div ref="detailPanel" tabindex="-1" class="page-panel quant-result-panel" aria-label="任务详情" :aria-busy="detailBusy">
         <p v-if="detailError" class="quant-panel-error" role="alert">{{ detailError }} <el-button text @click="loadDetail(true)">重试</el-button></p>
-        <el-button v-if="workspaceTab === 'tasks' && detail?.kind === 'RESEARCH' && detail.status === 'SUCCEEDED' && Number(detail.result?.candidateCount ?? 0) > 0" text class="quant-open-result" @click="openCandidates">在隔夜候选中查看</el-button>
+        <el-button v-if="workspaceTab === 'tasks' && detail?.kind === 'RESEARCH' && detail.status === 'SUCCEEDED' && detail.quality !== 'UNAVAILABLE'" link type="primary" class="quant-open-result" @click="openCandidates">在隔夜候选中查看</el-button>
         <QuantJobResult
           v-if="detail" :job="detail" :rows="rows" :total="rowsTotal" :page="rowPage" :page-size="ROW_PAGE_SIZE"
           :section="section" :phase-mode="phaseMode" :rows-busy="rowsBusy" :rows-error="rowsError" :can-run="canRun" @analyze="openForm('AI_ANALYSIS', $event)"
           :replay-busy="replayPendingId === detail.jobId" :replay-error="replayFailure?.jobId === detail.jobId ? replayFailure.message : ''"
-          @replay="replay" @section-change="changeSection" @page-change="changeRowPage" @reload-rows="loadRows"
+          @replay="replay" @custom-research="openForm()" @section-change="changeSection" @page-change="changeRowPage" @reload-rows="loadRows"
         />
         <div v-else-if="!detailError" class="quant-placeholder" role="status">
           <el-icon :size="25"><DataAnalysis /></el-icon>
@@ -400,7 +424,9 @@ onUnmounted(() => {
       v-if="canRun" v-model="formOpen" destroy-on-close title="新建量化申请"
       size="min(540px, 95vw)" :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting"
     >
-      <QuantJobForm :busy="submitting" :server-error="submissionError" :initial-kind="formKind" :source-job-id="sourceJobId" :source-symbol="sourceSymbol" @submit="submit" />
+      <el-config-provider :locale="zhCn">
+        <QuantJobForm :busy="submitting" :server-error="submissionError" :initial-kind="formKind" :initial-research-date="initialResearchDate" :source-job-id="sourceJobId" :source-symbol="sourceSymbol" @submit="submit" />
+      </el-config-provider>
     </el-drawer>
   </section>
 </template>
@@ -411,30 +437,26 @@ onUnmounted(() => {
 .quant-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .quant-actions .el-button { margin: 0; min-height: 44px; }
 .quant-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--color-border); }
-.quant-tabs button { min-height: 44px; padding: 6px 12px; border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
-.quant-tabs button[aria-pressed="true"] { color: var(--color-primary); font-weight: 650; box-shadow: inset 0 -2px var(--color-primary); }
-.quant-tabs button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.quant-tabs .el-button { min-height: 44px; margin: 0; padding: 6px 12px; border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.quant-tabs .el-button[aria-pressed="true"] { color: var(--color-primary); font-weight: 650; box-shadow: inset 0 -2px var(--color-primary); }
+.quant-tabs .el-button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .quant-open-result { justify-self: start; }
 .quant-workspace { display: grid; grid-template-columns: minmax(265px, 0.78fr) minmax(0, 1.9fr); gap: 16px; align-items: start; }
 .quant-jobs, .quant-result-panel, .quant-no-access { padding: 16px; min-width: 0; }
 .quant-jobs, .quant-result-panel { display: grid; gap: 12px; }
 .quant-list-heading h2 { font-size: 17px; margin: 0; }
-.quant-list-heading span, .quant-job-label time, .quant-feedback { color: var(--color-text-secondary); font-size: 13px; }
-.quant-feedback, .quant-panel-error { margin: 0; }
+.quant-list-heading span, .quant-job-label time, .quant-job-label > span { color: var(--color-text-secondary); font-size: 13px; }
+.quant-panel-error { margin: 0; }
 .quant-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .quant-job-list { list-style: none; display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; }
-.quant-job-link { display: flex; min-height: 50px; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; width: 100%; text-align: left; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); cursor: pointer; }
+.quant-job-link { display: flex; min-height: 50px; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; width: 100%; height: auto; text-align: left; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); cursor: pointer; }
+.quant-job-link > :deep(span) { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .quant-job-link:hover, .quant-job-link[aria-current="true"] { background: var(--color-primary-soft); border-color: var(--color-primary); }
 .quant-job-link[aria-current="true"] { box-shadow: inset 3px 0 var(--color-primary); }
 .quant-job-label { display: grid; gap: 1px; min-width: 0; }
 .quant-job-label strong { font-size: 14px; }
 .quant-job-tags { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; }
-.quant-chip[data-quality="LIMITED"], .quant-chip[data-quality="UNAVAILABLE"] { background: var(--color-warning-soft, var(--color-surface-subtle)); }
-.quant-chip { flex: none; border-radius: 99px; padding: 3px 8px; background: var(--color-surface-subtle); color: var(--color-text); border: 1px solid var(--color-border-strong); font-size: 12px; }
-.quant-chip[data-status="RUNNING"], .quant-chip[data-status="QUEUED"] { color: var(--color-primary-hover); background: var(--color-primary-soft); }
-.quant-chip[data-status="SUCCEEDED"] { background: var(--color-success-soft); }
-.quant-chip[data-status="FAILED"], .quant-panel-error { color: var(--color-danger); }
-.quant-panel-error { padding: 8px 10px; background: var(--color-surface-subtle); border-radius: var(--radius-sm); font-size: 13px; overflow-wrap: anywhere; }
+.quant-panel-error { padding: 8px 10px; background: var(--color-surface-subtle); border-radius: var(--radius-sm); color: var(--color-danger); font-size: 13px; overflow-wrap: anywhere; }
 .quant-list-pagination { justify-content: center; overflow: auto; }
 .quant-empty, .quant-placeholder { color: var(--color-text-secondary); font-size: 14px; }
 .quant-empty { text-align: center; padding: 18px 8px; }

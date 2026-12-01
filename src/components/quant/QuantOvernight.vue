@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
-import { getQuantJob, getQuantJobs } from "@/api/quant";
+import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
 import type { QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
-import { formatQuantTime, QUANT_STATUSES, QUANT_STRATEGIES, readQuantSection, shanghaiDate } from "@/utils/quant";
+import { quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES } from "@/utils/quant";
 
 const props = defineProps<{
   canRun: boolean;
@@ -11,7 +11,12 @@ const props = defineProps<{
   jobId?: string;
   aiSubmission?: { job: QuantJob; resultJobId: string; symbol?: string };
 }>();
-const emit = defineEmits<{ analyze: [jobId: string, symbol: string]; records: [] }>();
+const emit = defineEmits<{
+  analyze: [jobId: string, symbol: string];
+  records: [];
+  selection: [job: QuantJob, explicit: boolean];
+  customResearch: [];
+}>();
 const latest = ref<QuantJob>();
 const history = ref<QuantJob[]>([]);
 const selectedId = ref("");
@@ -22,12 +27,17 @@ const listError = ref("");
 const detailError = ref("");
 const detail = ref<QuantJob>();
 const rows = ref<QuantRecord[]>([]);
+const page = ref(1);
+const total = ref(0);
+const rowsBusy = ref(false);
+const rowsError = ref("");
+const PAGE_SIZE = 20;
+let rowsVersion = 0;
 const factorRows = ref<QuantRecord[]>([]);
 const factorsBusy = ref(false);
 const factorsError = ref(false);
 let factorsVersion = 0;
 const selectedKey = ref("");
-const showExcluded = ref(false);
 const activePanel = ref<"factors" | "ai">("factors");
 const narrow = ref(false);
 const drawer = ref(false);
@@ -45,23 +55,27 @@ let rowTrigger: HTMLElement | undefined;
 const labels: Record<string, string> = {
   return_5d: "5 日动量", relative_20d: "20 日相对强度", relative_60d: "60 日相对强度",
   relative_120d: "120 日相对强度", trend_60d: "60 日趋势", trend_120d: "120 日趋势",
-  amount_20d: "20 日平均成交额（元）", volatility_20d: "20 日波动率", volatility_60d: "60 日波动率",
+  amount_20d: "20 日平均成交额（元）", volatility_20d: "20 日收益波动率", volatility_60d: "60 日收益波动率",
+  yang_zhang_20d: "Yang–Zhang 20 日波动率", yang_zhang_60d: "Yang–Zhang 60 日波动率",
   zero_amount_days_20d: "20 日零成交天数",
 };
 const qualities: Record<string, string> = { AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用" };
 
 function dateOf(job: QuantJob): string {
-  if (typeof job.result?.asOf === "string") return job.result.asOf;
-  // An in-flight job has no result date in the public API.
-  return job.result && Number.isFinite(Date.parse(job.createdAt)) ? shanghaiDate(new Date(job.createdAt)) : "";
+  return quantResearchDate(job) ?? "";
+}
+
+function scopeText(job?: QuantJob): string {
+  const scope = job?.result;
+  if (scope?.assetType === "ETF") {
+    const group = scope.group;
+    return typeof group === "string" ? `ETF · ${group}` : "ETF";
+  }
+  return scope?.assetType === "STOCK" ? "沪深主板 A 股" : "盘后研究";
 }
 
 function isEvaluated(job: QuantJob): boolean {
-  const input = job.result?.runInput;
-  const parameters = input && typeof input === "object" && !Array.isArray(input) ? input.parameters : undefined;
-  const asset = parameters && typeof parameters === "object" && !Array.isArray(parameters) ? parameters.assetType : undefined;
-  return job.status === "SUCCEEDED" && job.quality !== "UNAVAILABLE" && asset !== "ETF"
-    && Number(job.result?.candidateCount ?? 0) > 0;
+  return job.status === "SUCCEEDED" && count(job.result?.universeCount) !== undefined;
 }
 
 function keyOf(row: QuantRecord): string {
@@ -77,6 +91,14 @@ function objects(value: unknown): QuantRecord[] {
   return Array.isArray(value) ? value.filter((item): item is QuantRecord => item !== null && typeof item === "object" && !Array.isArray(item)) : [];
 }
 
+function record(value: unknown): QuantRecord | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as QuantRecord : undefined;
+}
+
+function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
@@ -88,7 +110,7 @@ function valueOf(value: unknown, percent = false): string {
 }
 
 function factorValue(factor: QuantRecord): string {
-  return valueOf(factor.value, /^(return|relative|trend|volatility|drawdown)_/.test(String(factor.factor)));
+  return valueOf(factor.value, /^(return|relative|trend|volatility|yang_zhang|drawdown)_/.test(String(factor.factor)));
 }
 
 function referenceText(reference: QuantRecord): string {
@@ -97,28 +119,34 @@ function referenceText(reference: QuantRecord): string {
 
 function inFlight(job?: QuantJob): boolean { return job?.status === "QUEUED" || job?.status === "RUNNING"; }
 
-const presentStrategies = computed(() => (Object.keys(QUANT_STRATEGIES) as QuantStrategy[])
-  .filter((item) => rows.value.some((row) => row.strategy === item && row.assetType === "STOCK")));
-const assessed = computed(() => rows.value.filter((row) => row.assetType === "STOCK" && row.strategy === strategy.value));
-const admitted = computed(() => assessed.value.filter((row) => row.eligible === true)
-  .sort((left, right) => Number(left.rank ?? Infinity) - Number(right.rank ?? Infinity)));
-const excluded = computed(() => assessed.value.filter((row) => row.eligible !== true));
-const selected = computed(() => assessed.value.find((row) => keyOf(row) === selectedKey.value));
+const result = computed(() => detail.value?.result);
+const strategyCounts = computed(() => record(result.value?.strategyCounts));
+const selectedCounts = computed(() => record(strategyCounts.value?.[strategy.value]));
+const assessedCount = computed(() => count(selectedCounts.value?.candidateCount));
+const eligibleCount = computed(() => count(selectedCounts.value?.eligibleCount));
+const coverageInsufficient = computed(() => detail.value?.quality === "UNAVAILABLE"
+  || (count(result.value?.insufficientDataCount) ?? 0) > 0
+  || (count(result.value?.universeCount) !== undefined && result.value?.verifiedCount === 0));
+const selected = computed(() => rows.value.find((row) => keyOf(row) === selectedKey.value));
 const factors = computed(() => {
   const row = selected.value;
   if (!row) return [];
   const scored = objects(row.components);
-  return scored.length ? scored : factorRows.value.filter((item) => keyOf(item) === keyOf(row));
+  const scoredNames = new Set(scored.map((item) => item.factor));
+  return [...scored, ...factorRows.value.filter((item) => keyOf(item) === keyOf(row) && !scoredNames.has(item.factor))];
 });
 const aiKey = computed(() => detail.value && selected.value ? detail.value.jobId + ":" + String(selected.value.symbol) : "");
 const aiJob = computed(() => aiJobs.value[aiKey.value]);
+const canAnalyzeRow = computed(() => props.canRun && detail.value?.quality !== "UNAVAILABLE"
+  && factors.value.some((factor) => typeof factor.value === "number" && Number.isFinite(factor.value)));
 const reasons = computed(() => strings(detail.value?.result?.reasons));
 const latestNotice = computed(() => {
   const job = latest.value;
-  if (!job || job.jobId === detail.value?.jobId || isEvaluated(job)) return "";
+  if (!job || job.jobId === detail.value?.jobId || (isEvaluated(job) && job.quality !== "UNAVAILABLE")) return "";
   const date = dateOf(job);
   const status = job.quality === "UNAVAILABLE" ? "数据不可用" : QUANT_STATUSES[job.status];
-  return `最新盘后任务${date ? "（" + date + "）" : ""}${status}${detail.value ? "，当前显示 " + dateOf(detail.value) : ""}`;
+  const shownDate = quantResearchDate(detail.value);
+  return `最新盘后任务${date ? "（" + date + "）" : ""}${status}${shownDate ? "，当前显示 " + shownDate : ""}`;
 });
 
 async function loadDetail(id: string): Promise<void> {
@@ -127,28 +155,51 @@ async function loadDetail(id: string): Promise<void> {
   detailBusy.value = true;
   detailError.value = "";
   detail.value = undefined;
+  ++rowsVersion;
+  rowsBusy.value = false;
+  rowsError.value = "";
   rows.value = [];
-  factorRows.value = [];
-  factorsBusy.value = false;
-  factorsError.value = false;
-  selectedKey.value = "";
-  drawer.value = false;
+  total.value = 0;
+  page.value = 1;
+  resetSelection();
   try {
     const job = await getQuantJob(id);
     if (!current()) return;
-    const candidates = await readQuantSection(id, "candidates", current);
-    if (!current()) return;
     detail.value = job;
-    if (!history.value.some((item) => item.jobId === id)) history.value = [...history.value, job];
-    rows.value = candidates;
-    if (presentStrategies.value.length && !presentStrategies.value.includes(strategy.value)) {
-      strategy.value = presentStrategies.value[0]!;
+    emit("selection", job, userSelected);
+    const index = history.value.findIndex((item) => item.jobId === id);
+    if (index >= 0) history.value.splice(index, 1, job);
+    else history.value.push(job);
+    if (job.status === "SUCCEEDED") {
+      const firstStrategy = (Object.keys(QUANT_STRATEGIES) as QuantStrategy[]).find((key) => strategyCounts.value?.[key]);
+      if (firstStrategy && !selectedCounts.value) strategy.value = firstStrategy;
+      await loadCandidates();
     }
-    selectDefault();
   } catch (cause) {
     if (current()) detailError.value = cause instanceof Error ? cause.message : "候选结果读取失败";
   } finally {
     if (current()) detailBusy.value = false;
+  }
+}
+
+async function loadCandidates(): Promise<void> {
+  const job = detail.value;
+  if (job?.status !== "SUCCEEDED" || job.quality === "UNAVAILABLE" || assessedCount.value === 0) return;
+  const version = ++rowsVersion;
+  rowsBusy.value = true;
+  rowsError.value = "";
+  rows.value = [];
+  resetSelection();
+  try {
+    const result = await getQuantRows(job.jobId, { section: "candidates", pageNum: page.value, pageSize: PAGE_SIZE, strategy: strategy.value });
+    if (version !== rowsVersion) return;
+    rows.value = result.list;
+    total.value = result.total;
+    selectDefault();
+  } catch (cause) {
+    if (version === rowsVersion) rowsError.value = cause instanceof Error ? cause.message : "候选结果读取失败";
+  } finally {
+    if (version === rowsVersion) rowsBusy.value = false;
   }
 }
 
@@ -160,17 +211,19 @@ async function loadHistory(background = false): Promise<void> {
     const first = await getQuantJobs({ kind: "RESEARCH", pageNum: 1, pageSize: 10 });
     if (version !== listVersion) return;
     const entries = first.list.filter((job) => job.kind === "RESEARCH");
-    latest.value = entries[0];
-    for (let pageNum = 2; !entries.some(isEvaluated) && (pageNum - 1) * 10 < first.total; pageNum += 1) {
+    latest.value = entries.find((job) => job.result?.assetType !== "ETF");
+    const isStockResult = (job: QuantJob) => isEvaluated(job) && job.quality !== "UNAVAILABLE" && job.result?.assetType === "STOCK";
+    for (let pageNum = 2; !entries.some(isStockResult) && (pageNum - 1) * 10 < first.total; pageNum += 1) {
       const page = await getQuantJobs({ kind: "RESEARCH", pageNum, pageSize: 10 });
       if (version !== listVersion) return;
       if (!page.list.length) break;
       entries.push(...page.list.filter((job) => job.kind === "RESEARCH"));
     }
     const loaded = entries.filter(isEvaluated);
-    const shown = detail.value;
-    history.value = shown && userSelected && !loaded.some((item) => item.jobId === shown.jobId) ? [...loaded, shown] : loaded;
-    const best = history.value[0];
+    const selectedBatch = detail.value ?? entries.find((job) => job.jobId === selectedId.value);
+    history.value = selectedBatch && userSelected && !loaded.some((job) => job.jobId === selectedBatch.jobId)
+      ? [...loaded, selectedBatch] : loaded;
+    const best = history.value.find(isStockResult) ?? history.value[0];
     if (!userSelected && best && selectedId.value !== best.jobId) {
       selectedId.value = best.jobId;
       await loadDetail(best.jobId);
@@ -187,32 +240,44 @@ function selectBatch(): void {
   if (selectedId.value) void loadDetail(selectedId.value);
 }
 
+function resetSelection(): void {
+  ++factorsVersion;
+  selectedKey.value = "";
+  factorRows.value = [];
+  factorsBusy.value = false;
+  factorsError.value = false;
+  activePanel.value = "factors";
+  drawer.value = false;
+}
+
 function selectDefault(): void {
-  const first = admitted.value[0] ?? excluded.value[0];
+  const first = rows.value[0];
   selectedKey.value = first ? keyOf(first) : "";
-  if (first && !objects(first.components).length) void loadFactors();
+  if (first) void loadFactors();
 }
 
 async function loadFactors(): Promise<void> {
-  if (factorRows.value.length || factorsBusy.value || !detail.value) return;
-  const version = detailVersion;
+  const job = detail.value;
+  const row = selected.value;
+  if (factorRows.value.length || factorsBusy.value || !job || typeof row?.symbol !== "string") return;
   const requestVersion = ++factorsVersion;
   factorsBusy.value = true;
   factorsError.value = false;
   try {
-    const result = await readQuantSection(detail.value.jobId, "factors", () => version === detailVersion);
-    if (version === detailVersion) factorRows.value = result;
+    const result = await getQuantRows(job.jobId, { section: "factors", pageNum: 1, pageSize: 100, symbol: row.symbol });
+    if (requestVersion === factorsVersion) factorRows.value = result.list;
   } catch {
-    if (version === detailVersion) factorsError.value = true;
+    if (requestVersion === factorsVersion) factorsError.value = true;
   } finally {
     if (requestVersion === factorsVersion) factorsBusy.value = false;
   }
 }
 
 function selectRow(row: QuantRecord, event: MouseEvent): void {
+  if (selectedKey.value !== keyOf(row)) resetSelection();
   selectedKey.value = keyOf(row);
   activePanel.value = "factors";
-  if (!objects(row.components).length) void loadFactors();
+  void loadFactors();
   if (narrow.value) {
     rowTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
     drawer.value = true;
@@ -223,7 +288,17 @@ function restoreFocus(): void {
   if (rowTrigger?.isConnected) rowTrigger.focus({ preventScroll: true });
 }
 
-function changeStrategy(): void { showExcluded.value = false; selectDefault(); }
+function changeStrategy(): void {
+  page.value = 1;
+  total.value = 0;
+  void loadCandidates();
+}
+
+function changePage(value: number): void {
+  if (page.value === value) return;
+  page.value = value;
+  void loadCandidates();
+}
 
 function updateNarrow(): void {
   narrow.value = media?.matches ?? false;
@@ -250,6 +325,11 @@ watch(() => props.aiSubmission, (value) => {
   if (inFlight(value.job)) void refreshAi(key, value.job);
 }, { immediate: true });
 watch(() => props.revision, () => void loadHistory());
+watch(() => props.jobId, (id) => {
+  if (!id || id === selectedId.value) return;
+  selectedId.value = id;
+  selectBatch();
+});
 
 onMounted(() => {
   if (window.matchMedia) {
@@ -266,6 +346,8 @@ onMounted(() => {
   timer = setInterval(() => {
     if (document.hidden) return;
     if (inFlight(latest.value) || !latest.value) void loadHistory(true);
+    const current = detail.value;
+    if (current && inFlight(current) && !detailBusy.value) void loadDetail(current.jobId);
     for (const [key, job] of Object.entries(aiJobs.value)) {
       if (inFlight(job)) void refreshAi(key, job);
     }
@@ -274,6 +356,8 @@ onMounted(() => {
 onUnmounted(() => {
   listVersion += 1;
   detailVersion += 1;
+  rowsVersion += 1;
+  factorsVersion += 1;
   clearInterval(timer);
   media?.removeEventListener?.("change", updateNarrow);
 });
@@ -281,54 +365,79 @@ onUnmounted(() => {
 
 <template>
   <section class="overnight" aria-label="隔夜候选">
-    <div class="overnight-filters">
-      <label>研究日期
-        <select v-model="selectedId" :disabled="!history.length" @change="selectBatch">
-          <option disabled value="">选择盘后批次</option>
-          <option v-for="item in history" :key="item.jobId" :value="item.jobId">{{ dateOf(item) }} · {{ formatQuantTime(item.createdAt) }}</option>
-        </select>
-      </label>
-      <label>策略周期
-        <select v-model="strategy" @change="changeStrategy">
-          <option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key">{{ label }}</option>
-        </select>
-      </label>
-      <span class="overnight-scope">沪深主板</span>
+    <div class="page-panel overnight-filters">
+      <div class="overnight-filter overnight-batch-filter">
+        <label for="quant-batch-filter">研究批次</label>
+        <el-select size="large" id="quant-batch-filter" v-model="selectedId" aria-label="研究批次" placeholder="选择盘后批次" :disabled="!history.length" @change="selectBatch">
+          <el-option
+            v-for="item in history" :key="item.jobId" :value="item.jobId"
+            :label="`${dateOf(item) || '等待研究日期'} · ${scopeText(item)} · ${item.quality === 'UNAVAILABLE' ? '数据不可用' : QUANT_STATUSES[item.status]}`"
+          />
+        </el-select>
+      </div>
+      <div class="overnight-filter overnight-strategy-filter">
+        <label for="quant-strategy-filter">策略周期</label>
+        <el-select size="large" id="quant-strategy-filter" v-model="strategy" aria-label="策略周期" @change="changeStrategy">
+          <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
+        </el-select>
+      </div>
     </div>
     <p v-if="latestNotice" class="overnight-warning" role="status">{{ latestNotice }}</p>
     <p v-if="listError || detailError" class="overnight-warning" role="alert">
       {{ listError || detailError }}
-      <button type="button" class="overnight-button" @click="detailError && selectedId ? loadDetail(selectedId) : loadHistory()">重试</button>
+      <el-button link type="primary" class="overnight-button" @click="detailError && selectedId ? loadDetail(selectedId) : loadHistory()">重试</el-button>
     </p>
-    <template v-if="detail">
+    <p v-if="detail && detail.status !== 'SUCCEEDED'" class="overnight-warning" role="status">
+      {{ dateOf(detail) ? dateOf(detail) + " · " : "" }}{{ detail.error || QUANT_STATUSES[detail.status] }}
+    </p>
+    <section v-else-if="detail?.quality === 'UNAVAILABLE'" class="page-panel overnight-card">
+      <el-alert
+        type="warning" show-icon :closable="false"
+        :title="dateOf(detail) ? dateOf(detail) + ' 研究数据不可用' : '研究数据不可用'"
+        :description="reasons.join('；') || '该批次没有可供评估的数据。'"
+      />
+      <div class="overnight-panel-actions">
+        <el-button v-if="canRun" type="primary" plain @click="emit('customResearch')">调整研究日期</el-button>
+        <el-button @click="emit('records')">查看任务记录</el-button>
+      </div>
+    </section>
+    <template v-else-if="detail">
       <dl class="overnight-summary">
-        <div class="page-panel"><dt>候选标的</dt><dd>{{ admitted.length }}</dd></div>
-        <div class="page-panel"><dt>已评估</dt><dd>{{ assessed.length }}</dd></div>
+        <div class="page-panel"><dt>研究池标的</dt><dd>{{ valueOf(result?.universeCount) }}</dd></div>
+        <div class="page-panel"><dt>通过资格核验</dt><dd>{{ valueOf(result?.verifiedCount) }}</dd></div>
+        <div class="page-panel"><dt>数据不足</dt><dd>{{ valueOf(result?.insufficientDataCount) }}</dd></div>
+        <div class="page-panel"><dt>当前策略评估</dt><dd>{{ valueOf(assessedCount) }}</dd></div>
+        <div class="page-panel"><dt>当前策略入选</dt><dd>{{ valueOf(eligibleCount) }}</dd></div>
         <div class="page-panel"><dt>数据质量</dt><dd>{{ qualities[detail.quality ?? ""] ?? "—" }}</dd></div>
       </dl>
       <ul v-if="reasons.length" class="overnight-warning" aria-label="结果质量说明">
         <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
       </ul>
       <div class="overnight-layout">
-        <section class="page-panel overnight-card" aria-label="候选列表">
+        <section class="page-panel overnight-card" aria-label="候选列表" :aria-busy="rowsBusy">
           <h2>隔夜候选</h2>
-          <p v-if="!admitted.length" role="status">{{ assessed.length ? "无合格候选" : "该批次没有此策略的评估结果" }}</p>
+          <p v-if="rowsError" class="overnight-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="overnight-button" @click="loadCandidates">重试</el-button></p>
+          <p v-else-if="rowsBusy" role="status">正在读取候选…</p>
+          <p v-else-if="eligibleCount === undefined" role="status">该批次没有此策略的评估结果</p>
+          <p v-else-if="eligibleCount === 0" role="status">{{ coverageInsufficient ? "覆盖不足，暂无可确认的候选" : assessedCount ? "无合格候选" : "该批次没有此策略的评估结果" }}</p>
           <div class="overnight-scroll">
-            <table v-if="admitted.length || (showExcluded && excluded.length)">
-              <thead><tr><th scope="col">排名</th><th scope="col">证券代码</th><th scope="col">综合分</th><th scope="col">状态</th></tr></thead>
+            <table v-if="rows.length">
+              <thead><tr><th scope="col">排名</th><th scope="col">证券代码</th><th scope="col">资产</th><th scope="col">综合分</th><th scope="col">状态</th></tr></thead>
               <tbody>
-                <tr v-for="row in admitted.concat(showExcluded ? excluded : [])" :key="keyOf(row)" :class="{ 'overnight-selected': selectedKey === keyOf(row) }">
+                <tr v-for="row in rows" :key="keyOf(row)" :class="{ 'overnight-selected': selectedKey === keyOf(row) }">
                   <td>{{ valueOf(row.rank) }}</td>
-                  <td><button class="overnight-button overnight-symbol" type="button" :aria-pressed="selectedKey === keyOf(row)" @click="selectRow(row, $event)">{{ row.symbol }}</button></td>
+                  <td><el-button link type="primary" class="overnight-button" :aria-pressed="selectedKey === keyOf(row)" @click="selectRow(row, $event)">{{ row.symbol }}</el-button></td>
+                  <td>{{ row.assetType === "ETF" ? "ETF" : "股票" }}</td>
                   <td>{{ valueOf(row.score) }}</td>
                   <td>{{ stateOf(row) }}<span v-if="row.eligible !== true && row.reason" class="overnight-reason">{{ row.reason }}</span></td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <button v-if="excluded.length" type="button" class="overnight-button" :aria-expanded="showExcluded" @click="showExcluded = !showExcluded">
-            {{ showExcluded ? "收起未入选" : "查看未入选" }}（{{ excluded.length }}）
-          </button>
+          <el-pagination
+            v-if="total > PAGE_SIZE" :current-page="page" :page-size="PAGE_SIZE" :total="total" :pager-count="5"
+            layout="prev, pager, next" aria-label="候选分页" @current-change="changePage"
+          />
         </section>
 
         <el-drawer v-if="narrow" v-model="drawer" title="标的详情" size="min(460px, 96vw)" @close="drawerReady = false" @closed="restoreFocus" @opened="drawerReady = true; nextTick(() => detailsEl?.focus())">
@@ -339,8 +448,8 @@ onUnmounted(() => {
             <h2>{{ selected.symbol }}</h2>
             <p v-if="selected.eligible !== true && selected.reason" class="overnight-reason">{{ selected.reason }}</p>
             <div role="group" aria-label="标的详情类型" class="overnight-panel-actions">
-              <button type="button" class="overnight-button" :aria-pressed="activePanel === 'factors'" @click="activePanel = 'factors'">因子明细</button>
-              <button type="button" class="overnight-button" :aria-pressed="activePanel === 'ai'" @click="activePanel = 'ai'">AI 解读</button>
+              <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'factors'" @click="activePanel = 'factors'">因子明细</el-button>
+              <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'ai'" @click="activePanel = 'ai'">AI 解读</el-button>
             </div>
             <div v-if="activePanel === 'factors'" class="overnight-scroll">
               <table v-if="factors.length">
@@ -352,9 +461,9 @@ onUnmounted(() => {
                   </tr>
                 </tbody>
               </table>
-              <p v-else-if="factorsBusy" role="status">正在读取因子明细…</p>
-              <p v-else-if="factorsError" role="alert">因子明细读取失败 <button type="button" class="overnight-button" @click="loadFactors">重试</button></p>
-              <p v-else>暂无可用因子明细</p>
+              <p v-if="factorsBusy" role="status">正在读取因子明细…</p>
+              <p v-else-if="factorsError" role="alert">因子明细读取失败 <el-button link type="primary" class="overnight-button" @click="loadFactors">重试</el-button></p>
+              <p v-else-if="!factors.length">暂无可用因子明细</p>
             </div>
             <div v-else class="overnight-ai">
               <p v-if="aiJob" role="status">{{ QUANT_STATUSES[aiJob.status] }}</p>
@@ -366,7 +475,7 @@ onUnmounted(() => {
               <template v-if="objects(aiJob?.result?.references).length">
                 <h3>引用证据</h3><ul><li v-for="(item, index) in objects(aiJob?.result?.references)" :key="index">{{ referenceText(item) }}</li></ul>
               </template>
-              <el-button v-if="canRun && typeof selected.symbol === 'string'" type="primary" :disabled="inFlight(aiJob)" @click="emit('analyze', detail.jobId, selected.symbol)">生成解读</el-button>
+              <el-button v-if="canAnalyzeRow && typeof selected.symbol === 'string'" type="primary" :disabled="inFlight(aiJob)" @click="emit('analyze', detail.jobId, selected.symbol)">生成解读</el-button>
               <p v-else-if="!aiJob">暂无已加载的解读</p>
             </div>
           </section>
@@ -376,18 +485,19 @@ onUnmounted(() => {
     <p v-else-if="busy || detailBusy" role="status">正在读取盘后候选…</p>
     <div v-else-if="!listError && !detailError" class="page-panel overnight-card">
       <p role="status">暂无可查看的盘后评估结果</p>
-      <button type="button" class="overnight-button" @click="emit('records')">查看任务记录</button>
+      <el-button link type="primary" class="overnight-button" @click="emit('records')">查看任务记录</el-button>
     </div>
   </section>
 </template>
 
 <style scoped>
 .overnight { display: grid; gap: 14px; min-width: 0; }
-.overnight-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; }
-.overnight-filters label { display: grid; gap: 4px; color: var(--color-text-secondary); font-size: 13px; }
-.overnight-filters select, .overnight-scope { min-height: 36px; padding: 6px 9px; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.overnight-scope { display: inline-flex; align-items: center; }
-.overnight-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.overnight-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; padding: 14px; }
+.overnight-filter { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
+.overnight-filter label { color: var(--color-text-secondary); font-size: 13px; }
+.overnight-batch-filter { width: min(100%, 330px); }
+.overnight-strategy-filter { width: min(100%, 190px); }
+.overnight-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 10px; margin: 0; }
 .overnight-summary > div, .overnight-card { padding: 14px; min-width: 0; }
 .overnight-summary dt, .overnight-reason { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-summary dd { color: var(--color-text); font-size: 21px; font-weight: 650; margin: 3px 0 0; }
@@ -404,13 +514,18 @@ ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-scroll th { white-space: nowrap; background: var(--color-surface-subtle); }
 .overnight-selected { background: var(--color-primary-soft); }
 .overnight-reason { display: block; overflow-wrap: anywhere; }
-.overnight-button { justify-self: start; min-height: 36px; padding: 3px 7px; border: 0; background: transparent; color: var(--color-primary); cursor: pointer; text-align: left; }
+.overnight-button { justify-self: start; min-height: 36px; padding: 3px 7px; }
 .overnight-button[aria-pressed="true"] { font-weight: 650; box-shadow: inset 0 -2px var(--color-primary); }
-.overnight-button:focus-visible, .overnight-filters select:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.overnight-button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
 .overnight-panel-actions { display: flex; gap: 10px; border-bottom: 1px solid var(--color-border); }
+.overnight-panel-actions .el-button + .el-button { margin-left: 0; }
 .overnight-ai { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .overnight-ai ul { margin: 0; padding-inline-start: 20px; }
 .overnight-ai .el-button { justify-self: start; }
 @media (max-width: 900px) { .overnight-layout { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 560px) { .overnight-summary > div, .overnight-card { padding: 9px; } .overnight-summary dd { font-size: 17px; } }
+@media (max-width: 560px) {
+  .overnight-filter { width: 100%; }
+  .overnight-summary > div, .overnight-card { padding: 9px; }
+  .overnight-summary dd { font-size: 17px; }
+}
 </style>
