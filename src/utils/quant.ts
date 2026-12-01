@@ -1,5 +1,5 @@
 import { getQuantRows } from "@/api/quant";
-import type { QuantDates, QuantDraft, QuantJobKind, QuantJobStatus, QuantRecord, QuantSection, QuantStrategy } from "@/types/quant";
+import type { QuantDates, QuantDraft, QuantJob, QuantJobKind, QuantJobStatus, QuantRecord, QuantSection, QuantStrategy } from "@/types/quant";
 
 export const QUANT_KINDS: Record<QuantJobKind, string> = {
   COLLECT: "行情采集", RESEARCH: "盘后排名", BACKTEST: "策略回测", AI_ANALYSIS: "DeepSeek 解读",
@@ -15,9 +15,20 @@ export const QUANT_STRATEGIES: Record<QuantStrategy, string> = {
 
 const chinaDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
 const chinaDateTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short" });
+const chinaClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23" });
 
 export function shanghaiDate(date = new Date()): string {
   return chinaDate.format(date);
+}
+
+export function latestResearchDate(now = new Date()): string {
+  return shanghaiDate(chinaClock.format(now) > "15:00:00.000" ? now : new Date(now.getTime() - 86_400_000));
+}
+
+export function quantResearchDate(job?: QuantJob): string | undefined {
+  if (job?.kind !== "RESEARCH") return undefined;
+  const asOf = job?.result?.asOf;
+  return (typeof asOf === "string" ? asOf : job.researchDate) || undefined;
 }
 
 export function formatQuantTime(value: string): string {
@@ -42,17 +53,26 @@ export function validateQuantDraft(draft: QuantDraft): string {
       if (params.symbol && (!params.assetType || !(params.assetType === "INDEX" ? /^(sh|sz)\d{6}$/ : /^\d{6}$/).test(params.symbol))) {
         return "请输入与资产类型匹配的证券代码";
       }
+      if (params.assetType === "ETF" && !params.symbol && !params.group) return "请选择 ETF 类别或填写基金代码";
+      if (params.assetType === "INDEX" && !params.symbol) return "请输入指数代码";
       if (Boolean(params.startDate) !== Boolean(params.endDate)) return "开始日期和结束日期须同时填写";
       if (params.startDate && params.endDate && params.startDate > params.endDate) return "开始日期须早于或等于结束日期";
       return "";
     }
     case "RESEARCH":
-      return draft.parameters.asOf ? "" : "请选择研究日期";
+      if (!draft.parameters.asOf) return "请选择研究日期";
+      if (draft.parameters.asOf > latestResearchDate()) return "请选择已收盘的研究日期（北京时间）";
+      return draft.parameters.assetType === "ETF" && !draft.parameters.group ? "请选择 ETF 类别" : "";
     case "BACKTEST": {
-      const { sampleIn, validation, sampleOut, group, costs } = draft.parameters;
+      const { sampleIn, validation, sampleOut, group, costs, sourceJobId, symbols } = draft.parameters;
       if (!group) return "请输入可比组";
       if (![sampleIn, validation, sampleOut].every(validRange)) return "请填写每个回测区间的起止日期";
       if (sampleIn.endDate >= validation.startDate || validation.endDate >= sampleOut.startDate) return "样本内、验证、样本外区间须按时间递进且互不重叠";
+      const hasSourceJob = Boolean(sourceJobId);
+      const hasSymbols = Array.isArray(symbols) && symbols.length > 0;
+      if (hasSourceJob === hasSymbols) {
+        return hasSourceJob ? "回测来源只能选择研究任务或自定义标的之一" : "请选择研究任务或自定义标的";
+      }
       if (Object.values(costs).some((value) => !Number.isFinite(value) || value < 0)) return "请填写全部非负交易成本";
       if (costs.buyCommission >= 1 || costs.sellCommission >= 1 || costs.sellTax >= 1 || costs.slippage >= 1) {
         return "费率和滑点须小于 100%";

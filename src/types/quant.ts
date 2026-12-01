@@ -5,6 +5,7 @@ export type QuantJobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
 export type QuantAsset = "STOCK" | "ETF";
 export type QuantStrategy = "short" | "medium" | "long";
 export type QuantDataType = "DAILY" | "MINUTE" | "TRADES";
+export type QuantCollectMode = "FILL_GAPS" | "RECHECK";
 export type QuantMinutePeriod = 1 | 5 | 15 | 30 | 60;
 export type QuantSection = "coverage" | "candidates" | "factors" | "orders" | "trades" | "equity" | "marketData";
 
@@ -24,7 +25,9 @@ export interface QuantCost {
 export interface QuantParameters {
   COLLECT: {
     dataType: QuantDataType;
+    mode?: QuantCollectMode;
     assetType?: QuantAsset | "INDEX";
+    group?: string;
     symbol?: string;
     startDate?: string;
     endDate?: string;
@@ -40,6 +43,8 @@ export interface QuantParameters {
     validation: QuantDates;
     sampleOut: QuantDates;
     costs: QuantCost;
+    sourceJobId?: string;
+    symbols?: string[];
   };
   AI_ANALYSIS: { resultJobId: string; symbol?: string };
 }
@@ -63,6 +68,7 @@ export interface QuantJob {
   quality?: string | null;
   createdAt: string;
   updatedAt: string;
+  researchDate?: string | null;
   result?: QuantRecord | null;
   error?: string | null;
 }
@@ -74,4 +80,26 @@ export interface QuantJobQuery extends PageQuery {
 
 export interface QuantRowsQuery extends PageQuery {
   section?: QuantSection;
+  strategy?: QuantStrategy;
+  symbol?: string;
+}
+
+export interface QuantEtfGroup { value: string; label: string }
+export interface QuantUniverse { etfGroups: QuantEtfGroup[] }
+
+export interface QuantBacktestOption {
+  symbol: string;
+  assetType: QuantAsset;
+  group: string;
+  benchmark: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface QuantBacktestOptionsQuery extends PageQuery {
+  assetType: QuantAsset;
+  group: string;
+  startDate: string;
+  endDate: string;
+  keyword?: string;
 }
