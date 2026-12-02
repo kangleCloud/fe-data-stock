@@ -9,9 +9,25 @@ export const QUANT_STATUSES: Record<QuantJobStatus, string> = {
   QUEUED: "排队中", RUNNING: "运行中", SUCCEEDED: "已完成", FAILED: "失败",
 };
 
+export const QUANT_MINUTE_PERIODS = [1, 5, 15, 30, 60] as const;
+
 export const QUANT_STRATEGIES: Record<QuantStrategy, string> = {
   short: "短期 · 1–5 日", medium: "中期 · 6–60 日", long: "长期 · 61–250 日",
 };
+
+export const QUANT_RESEARCH_COVERAGE_LABELS: Readonly<Partial<Record<string, string>>> = {
+  RISK: "风险", WARMUP: "观察期未满", LIMITED: "数据不足", NOT_ELIGIBLE: "不参评",
+};
+
+export function quantCandidateStatus(row: QuantRecord): string {
+  if (row.eligible === true) return "入选";
+  if (typeof row.coverageStatus === "string") {
+    const label = QUANT_RESEARCH_COVERAGE_LABELS[row.coverageStatus];
+    if (label) return label;
+    if (row.coverageStatus === "AVAILABLE") return "未入选";
+  }
+  return /(?:缺少|缺失|缺口|不可用|未核验|不足|不齐)/.test(String(row.reason ?? "")) ? "数据不足" : "未入选";
+}
 
 const chinaDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
 const chinaDateTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short" });
@@ -35,6 +51,10 @@ export function formatQuantTime(value: string): string {
   if (!value) return "—";
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) || !/([Zz]|[+-]\d{2}:\d{2})$/.test(value) ? value : chinaDateTime.format(parsed);
+}
+
+export function formatQuantSource(source: string): string {
+  return source === "akshare:sina" ? "AKShare · 新浪" : source;
 }
 
 function validRange(range: QuantDates): boolean {

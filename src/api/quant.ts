@@ -1,5 +1,5 @@
 import type { PageResponse } from "@/types/api";
-import type { QuantBacktestOptionsQuery, QuantBacktestOption, QuantJob, QuantJobQuery, QuantJobRequest, QuantRecord, QuantRowsQuery, QuantUniverse } from "@/types/quant";
+import type { QuantBacktestOptionsQuery, QuantBacktestOption, QuantCoverageAuditPage, QuantCoverageAuditQuery, QuantJob, QuantJobQuery, QuantJobRequest, QuantMinuteArchivePage, QuantMinuteArchiveQuery, QuantRecord, QuantRowsQuery, QuantUniverse } from "@/types/quant";
 import { request } from "@/utils/request";
 
 const jobs = "/system/quant/jobs";
@@ -22,6 +22,14 @@ export function getQuantUniverse(): Promise<QuantUniverse> {
 
 export function getQuantBacktestOptions(params: QuantBacktestOptionsQuery): Promise<PageResponse<QuantBacktestOption>> {
   return request({ method: "GET", url: `${jobs}/backtest-options`, params, silentError: true });
+}
+
+export function getQuantCoverageAudit(params: QuantCoverageAuditQuery): Promise<QuantCoverageAuditPage> {
+  return request({ method: "GET", url: `${jobs}/coverage-audit`, params, silentError: true });
+}
+
+export function getQuantMinuteArchive(params: QuantMinuteArchiveQuery): Promise<QuantMinuteArchivePage> {
+  return request({ method: "GET", url: `${jobs}/minute-archive`, params, silentError: true });
 }
 
 export function getQuantRows(jobId: string, params: QuantRowsQuery): Promise<PageResponse<QuantRecord>> {

@@ -1,8 +1,9 @@
-import type { PageQuery } from "@/types/api";
+import type { PageQuery, PageResponse } from "@/types/api";
 
 export type QuantJobKind = "COLLECT" | "RESEARCH" | "BACKTEST" | "AI_ANALYSIS";
 export type QuantJobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
 export type QuantAsset = "STOCK" | "ETF";
+export type QuantDailyAsset = QuantAsset | "INDEX";
 export type QuantStrategy = "short" | "medium" | "long";
 export type QuantDataType = "DAILY" | "MINUTE" | "TRADES";
 export type QuantCollectMode = "FILL_GAPS" | "RECHECK";
@@ -26,9 +27,10 @@ export interface QuantParameters {
   COLLECT: {
     dataType: QuantDataType;
     mode?: QuantCollectMode;
-    assetType?: QuantAsset | "INDEX";
+    assetType?: QuantDailyAsset;
     group?: string;
     symbol?: string;
+    symbols?: string[];
     startDate?: string;
     endDate?: string;
     tradeDate?: string;
@@ -102,4 +104,52 @@ export interface QuantBacktestOptionsQuery extends PageQuery {
   startDate: string;
   endDate: string;
   keyword?: string;
+}
+
+export type QuantAuditStatus = "COVERED" | "EXEMPT" | "GAP" | "UNVERIFIED" | "RISK";
+export type QuantAuditScopeStatus = "READY" | "CALENDAR_UNVERIFIED" | "NON_TRADING_DAY" | "UNIVERSE_UNVERIFIED";
+
+export interface QuantCoverageAuditQuery extends PageQuery {
+  tradeDate: string;
+  assetType: QuantAsset;
+  group: string;
+  status?: QuantAuditStatus;
+}
+
+export interface QuantAuditRow {
+  assetType: QuantDailyAsset;
+  symbol: string;
+  status: QuantAuditStatus;
+  reason: string | null;
+  benchmark?: string | null;
+}
+
+export interface QuantCoverageAuditPage extends PageResponse<QuantAuditRow> {
+  tradeDate: string;
+  scopeStatus: QuantAuditScopeStatus;
+}
+
+export interface QuantMinuteArchiveQuery extends PageQuery {
+  symbol: string;
+  tradeDate: string;
+  period: QuantMinutePeriod;
+}
+
+export interface QuantMinuteBar {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface QuantMinuteArchivePage extends PageResponse<QuantMinuteBar> {
+  tradeDate: string;
+  symbol: string;
+  period: QuantMinutePeriod;
+  source: string | null;
+  coverageFrom: string | null;
+  coverageTo: string | null;
+  quality: "LIMITED" | "UNAVAILABLE";
 }

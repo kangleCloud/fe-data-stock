@@ -4,8 +4,10 @@ import { DataAnalysis, Plus, Refresh } from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 
 import { createQuantJob, getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
+import QuantCoverageAudit from "@/components/quant/QuantCoverageAudit.vue";
 import QuantJobForm from "@/components/quant/QuantJobForm.vue";
 import QuantJobResult from "@/components/quant/QuantJobResult.vue";
+import QuantMinuteArchive from "@/components/quant/QuantMinuteArchive.vue";
 import QuantOvernight from "@/components/quant/QuantOvernight.vue";
 import { useAuthStore } from "@/stores/auth";
 import type { QuantDraft, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection } from "@/types/quant";
@@ -17,6 +19,7 @@ const canView = computed(() => canAccess(auth.permissionCodes, "system:quant:vie
 const canRun = computed(() => canAccess(auth.permissionCodes, "system:quant:run"));
 
 type WorkspaceTab = "overnight" | "backtest" | "coverage" | "tasks";
+type CoverageView = "audit" | "minutes" | "COLLECT" | "RESEARCH";
 const tabs: { key: WorkspaceTab; label: string }[] = [
   { key: "overnight", label: "隔夜候选" }, { key: "backtest", label: "策略回测" },
   { key: "coverage", label: "数据覆盖" }, { key: "tasks", label: "任务记录" },
@@ -26,8 +29,17 @@ const homeRevision = ref(0);
 const homeJobId = ref("");
 const homeResearchDate = ref<string>();
 const aiSubmission = ref<{ job: QuantJob; resultJobId: string; symbol?: string }>();
-const coverageKind = ref<"COLLECT" | "RESEARCH">("COLLECT");
-const scopedKind = computed(() => workspaceTab.value === "backtest" ? "BACKTEST" : workspaceTab.value === "coverage" ? coverageKind.value : undefined);
+const coverageViews: { key: CoverageView; label: string }[] = [
+  { key: "audit", label: "按日对账" }, { key: "minutes", label: "分钟 K 线" },
+  { key: "COLLECT", label: "采集覆盖" }, { key: "RESEARCH", label: "研究证据" },
+];
+const coverageView = ref<CoverageView>("audit");
+const coverageReader = computed(() => workspaceTab.value === "coverage" && (coverageView.value === "audit" || coverageView.value === "minutes"));
+const scopedKind = computed(() => {
+  if (workspaceTab.value === "backtest") return "BACKTEST";
+  if (workspaceTab.value === "coverage" && (coverageView.value === "COLLECT" || coverageView.value === "RESEARCH")) return coverageView.value;
+  return undefined;
+});
 const phaseMode = computed(() => workspaceTab.value === "backtest");
 const qualityText: Record<string, string> = { AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用" };
 
@@ -81,7 +93,7 @@ function active(job?: QuantJob): boolean {
 }
 
 async function loadList(background = false): Promise<void> {
-  if (!canView.value || workspaceTab.value === "overnight") return;
+  if (!canView.value || workspaceTab.value === "overnight" || coverageReader.value) return;
   const version = ++listVersion;
   listPending = true;
   if (!background) listBusy.value = true;
@@ -202,6 +214,13 @@ function switchTab(tab: WorkspaceTab): void {
   resetWorkspace();
 }
 
+function switchCoverage(view: CoverageView): void {
+  if (coverageView.value === view) return;
+  coverageView.value = view;
+  if (!submitting.value) submissionError.value = "";
+  resetWorkspace();
+}
+
 function resetWorkspace(): void {
   ++listVersion;
   ++detailVersion;
@@ -286,7 +305,7 @@ async function submit(draft: QuantDraft | QuantReplayDraft): Promise<void> {
     query.status = undefined;
     query.pageNum = 1;
     if (canView.value && workspaceTab.value !== "overnight") {
-      if (scopedKind.value && scopedKind.value !== result.kind) switchTab("tasks");
+      if (coverageReader.value || (scopedKind.value && scopedKind.value !== result.kind)) switchTab("tasks");
       void selectJob(result);
       void loadList();
     }
@@ -346,7 +365,7 @@ onUnmounted(() => {
         <h1 id="quant-page-title" class="page-title">量化研究</h1>
       </div>
       <div class="quant-actions">
-        <el-button v-if="canView" :icon="Refresh" :loading="listBusy" @click="refresh">刷新</el-button>
+        <el-button v-if="canView && !coverageReader" :icon="Refresh" :loading="listBusy" @click="refresh">刷新</el-button>
         <el-button v-if="canRun" type="primary" :icon="Plus" @click="openForm(workspaceTab === 'coverage' ? 'COLLECT' : scopedKind || 'RESEARCH')">{{ workspaceTab === "overnight" ? "自定义研究" : "新建申请" }}</el-button>
       </div>
     </header>
@@ -359,19 +378,23 @@ onUnmounted(() => {
     <nav v-if="canView" class="quant-tabs" aria-label="量化研究视图">
       <el-button v-for="tab in tabs" :key="tab.key" text :aria-pressed="workspaceTab === tab.key" @click="switchTab(tab.key)">{{ tab.label }}</el-button>
     </nav>
+    <nav v-if="canView && workspaceTab === 'coverage'" class="quant-tabs" aria-label="覆盖类型">
+      <el-button v-for="view in coverageViews" :key="view.key" text :aria-pressed="coverageView === view.key" @click="switchCoverage(view.key)">{{ view.label }}</el-button>
+    </nav>
     <div v-if="!canView" class="quant-no-access page-panel" role="status">当前账号没有量化任务查看权限。</div>
     <QuantOvernight
       v-else-if="workspaceTab === 'overnight'" :can-run="canRun" :revision="homeRevision" :job-id="homeJobId"
       :ai-submission="aiSubmission" @selection="keepResearchSelection" @records="switchTab('tasks')"
       @custom-research="openForm()" @analyze="(id, symbol) => openForm('AI_ANALYSIS', id, symbol)"
     />
+    <QuantCoverageAudit v-else-if="coverageReader && coverageView === 'audit'" :can-run="canRun" @tasks="switchTab('tasks')" />
+    <QuantMinuteArchive
+      v-else-if="coverageReader && coverageView === 'minutes'" :can-run="canRun"
+      :submitting="submitting" :submission-error="submissionError" @collect="submit"
+    />
     <div v-else class="quant-workspace">
       <section class="page-panel quant-jobs" aria-labelledby="quant-list-title">
         <div class="quant-list-heading"><h2 id="quant-list-title">{{ scopedKind ? QUANT_KINDS[scopedKind] : "研究任务" }}</h2><span>{{ total }} 项</span></div>
-        <div v-if="workspaceTab === 'coverage'" class="quant-tabs" aria-label="覆盖类型">
-          <el-button text :aria-pressed="coverageKind === 'COLLECT'" @click="coverageKind = 'COLLECT'; resetWorkspace()">采集覆盖</el-button>
-          <el-button text :aria-pressed="coverageKind === 'RESEARCH'" @click="coverageKind = 'RESEARCH'; resetWorkspace()">研究证据</el-button>
-        </div>
         <div class="quant-filters">
           <el-select size="large" v-if="!scopedKind" v-model="query.kind" clearable placeholder="全部类型" aria-label="筛选任务类型" @change="changeFilter">
             <el-option v-for="(label, key) in QUANT_KINDS" :key="key" :label="label" :value="key" />
@@ -462,9 +485,29 @@ onUnmounted(() => {
 .quant-empty { text-align: center; padding: 18px 8px; }
 .quant-placeholder { min-height: 170px; display: grid; gap: 4px; align-content: center; justify-items: center; }
 .quant-placeholder p { margin: 0; }
+.quant-read-panel { display: grid; gap: 12px; min-width: 0; padding: 16px; }
+.quant-read-panel :deep(.quant-read-heading),
+.quant-read-panel :deep(.quant-read-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; }
+.quant-read-panel :deep(.quant-read-heading h2) { margin: 0; font-size: 17px; }
+.quant-read-panel :deep(.quant-read-heading span),
+.quant-read-panel :deep(.quant-read-empty) { color: var(--color-text-secondary); font-size: 14px; }
+.quant-read-panel :deep(.quant-read-filters) { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.quant-read-panel :deep(.quant-read-field) { display: grid; gap: 4px; width: min(156px, 100%); font-size: 13px; }
+.quant-read-panel :deep(.quant-read-field .el-date-editor) { width: 100%; }
+.quant-read-panel :deep(.el-button) { min-height: 44px; margin: 0; }
+.quant-read-panel :deep(.quant-read-scroll) { overflow-x: auto; min-width: 0; }
+.quant-read-panel :deep(.quant-read-scroll:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.quant-read-panel :deep(.quant-audit-table) { min-width: 662px; }
+.quant-read-panel :deep(.quant-minute-table) { min-width: 625px; }
+.quant-read-panel :deep(.quant-read-pagination) { justify-content: end; overflow: auto; }
+.quant-read-panel :deep(.quant-read-error) { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }
+.quant-read-panel :deep(.quant-read-empty) { margin: 0; padding: 14px 0; }
+.quant-read-panel :deep(.quant-read-facts) { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; }
+.quant-read-panel :deep(.quant-read-facts dt) { color: var(--color-text-secondary); font-size: 13px; }
+.quant-read-panel :deep(.quant-read-facts dd) { margin: 2px 0 0; font-weight: 600; }
 @media (max-width: 1023px) { .quant-workspace { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 520px) {
   .quant-page-heading { align-items: flex-start; flex-direction: column; }
-  .quant-jobs, .quant-result-panel, .quant-no-access { padding: 12px; }
+  .quant-jobs, .quant-result-panel, .quant-no-access, .quant-read-panel { padding: 12px; }
 }
 </style>

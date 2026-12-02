@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
 
 import { getQuantBacktestOptions, getQuantJobs, getQuantUniverse } from "@/api/quant";
 import type { QuantAsset, QuantBacktestOption, QuantCollectMode, QuantCost, QuantDates, QuantDataType, QuantDraft, QuantEtfGroup, QuantJob, QuantJobKind, QuantMinutePeriod, QuantStrategy } from "@/types/quant";
-import { latestResearchDate, QUANT_KINDS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
+import { latestResearchDate, QUANT_KINDS, QUANT_MINUTE_PERIODS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
 
 const props = defineProps<{
   busy: boolean;
@@ -325,7 +325,7 @@ async function submit() {
             <el-select size="large" id="quant-collect-data-type" v-model="collect.dataType" :disabled="busy" aria-label="数据类型">
               <el-option value="DAILY" label="历史日线" />
               <el-option value="MINUTE" label="分钟 K 线" />
-              <el-option value="TRADES" label="日内成交明细" />
+              <el-option value="TRADES" label="新浪大单成交明细" />
             </el-select>
           </div>
           <div v-if="collect.dataType === 'DAILY'" class="quant-field">
@@ -356,12 +356,14 @@ async function submit() {
             <div v-if="collect.dataType === 'MINUTE'" class="quant-field">
               <label for="quant-minute-period">分钟周期</label>
               <el-select size="large" id="quant-minute-period" v-model="collect.period" :disabled="busy" aria-label="分钟周期">
-                <el-option v-for="period in [1, 5, 15, 30, 60]" :key="period" :value="period" :label="period + ' 分钟'" />
+                <el-option v-for="period in QUANT_MINUTE_PERIODS" :key="period" :value="period" :label="period + ' 分钟'" />
               </el-select>
             </div>
           </template>
         </div>
-        <p class="quant-form-hint">{{ collect.dataType === "DAILY" ? "起止日期同时填写，留空使用默认范围。" : "按新浪实际可用范围返回，用于盘后复盘。" }}</p>
+        <p v-if="collect.dataType === 'DAILY'" class="quant-form-hint">起止日期同时填写，留空使用默认范围。</p>
+        <p v-else-if="collect.dataType === 'MINUTE'" class="quant-form-hint">采集新浪最近窗口，结果展示所选日期。</p>
+        <p v-else class="quant-form-hint">新浪提供近期大单成交，成交量单位为股。</p>
       </template>
 
       <div v-else-if="kind === 'RESEARCH'" class="quant-form-grid">

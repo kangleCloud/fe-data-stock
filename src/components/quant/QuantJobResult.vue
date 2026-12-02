@@ -3,7 +3,7 @@ import { ChatDotRound, CircleCheck, RefreshRight, Warning } from "@element-plus/
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
 import type { QuantJob, QuantRecord, QuantResultValue, QuantSection } from "@/types/quant";
-import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, QUANT_STRATEGIES, quantResearchDate } from "@/utils/quant";
+import { formatQuantSource, formatQuantTime, QUANT_KINDS, QUANT_RESEARCH_COVERAGE_LABELS, QUANT_STATUSES, QUANT_STRATEGIES, quantCandidateStatus, quantResearchDate } from "@/utils/quant";
 
 const BaseChart = defineAsyncComponent(() => import("@/components/market/BaseChart.vue"));
 
@@ -41,7 +41,8 @@ const phaseNames: Record<string, string> = { sampleIn: "样本内", validation: 
 const statusNames: Record<string, string> = {
   AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用", INVALID: "无效",
   FILLED: "已成交", UNFILLED: "未成交", BUY: "买入", SELL: "卖出",
-  STOCK: "股票", ETF: "ETF", INDEX: "指数", DAILY: "日线", MINUTE: "分钟 K 线", TRADES: "日内成交",
+  STOCK: "股票", ETF: "ETF", INDEX: "指数", DAILY: "日线", MINUTE: "分钟 K 线", TRADES: "新浪大单成交明细",
+  REQUESTED_DATE: "按交易日", LATEST_WINDOW: "最近窗口",
   ...phaseNames, ...QUANT_STRATEGIES,
 };
 const metricNames: Record<string, string> = {
@@ -59,10 +60,12 @@ const fieldNames: Record<string, string> = {
   asOf: "研究日期", signalAt: "信号截止", assetType: "资产", symbol: "证券代码", group: "可比组", strategy: "策略",
   dataType: "数据类型", mode: "采集方式", tradeDate: "交易日期", startDate: "覆盖开始", endDate: "覆盖结束", rowCount: "记录数",
   requestedStartDate: "请求开始日期", requestedEndDate: "请求结束日期",
+  source: "来源", sourceFunction: "来源接口", selectionMethod: "选日方式",
+  sourceWindowFrom: "源窗口开始", sourceWindowTo: "源窗口结束",
   coverageFrom: "实际首条记录", coverageTo: "实际末条记录",
   dataVersion: "数据版本", factorVersion: "因子版本", universeCount: "研究池标的", verifiedCount: "通过资格核验",
-  insufficientDataCount: "数据不足", candidateCount: "策略评估记录", eligibleCount: "合格候选",
-  benchmark: "基准", status: "状态", reason: "说明", rank: "名次", score: "综合分", eligible: "入选",
+  riskCount: "风险", warmupCount: "观察期未满", insufficientDataCount: "数据不足", candidateCount: "策略评估记录", eligibleCount: "合格候选",
+  benchmark: "基准", status: "状态", coverageStatus: "状态", reason: "说明", rank: "名次", score: "综合分", eligible: "入选",
   factor: "因子", value: "数值", phase: "验证区间", date: "日期", time: "时间", side: "方向",
   buyDate: "买入日期", sellDate: "卖出日期", price: "价格", shares: "数量", fee: "费用",
   buyPrice: "买价", sellPrice: "卖价", pnl: "盈亏", returnRate: "收益率", equity: "组合净值", drawdown: "回撤",
@@ -72,15 +75,15 @@ const fieldNames: Record<string, string> = {
 };
 
 const summaryFields: Record<QuantJob["kind"], string[]> = {
-  COLLECT: ["dataType", "mode", "tradeDate", "requestedStartDate", "requestedEndDate", "coverageFrom", "coverageTo", "rowCount", "dataVersion"],
-  RESEARCH: ["signalAt", "universeCount", "verifiedCount", "insufficientDataCount", "candidateCount", "eligibleCount", "dataVersion", "factorVersion", "replayedFromJobId"],
+  COLLECT: ["dataType", "mode", "tradeDate", "requestedStartDate", "requestedEndDate", "source", "sourceFunction", "selectionMethod", "sourceWindowFrom", "sourceWindowTo", "coverageFrom", "coverageTo", "rowCount", "dataVersion"],
+  RESEARCH: ["signalAt", "universeCount", "verifiedCount", "riskCount", "warmupCount", "insufficientDataCount", "candidateCount", "eligibleCount", "dataVersion", "factorVersion", "replayedFromJobId"],
   BACKTEST: ["assetType", "group", "strategy", "benchmark", "universeCount", "sourceJobId", "backtestVersion", "dataVersion", "factorVersion", "replayedFromJobId"],
   AI_ANALYSIS: ["model", "resultJobId"],
 };
 
 const tableFields: Record<QuantSection, string[]> = {
   coverage: ["symbol", "assetType", "group", "status", "startDate", "endDate", "rowCount", "reason"],
-  candidates: ["symbol", "assetType", "group", "strategy", "rank", "score", "eligible", "reason"],
+  candidates: ["symbol", "assetType", "group", "strategy", "rank", "score", "eligible", "coverageStatus", "reason"],
   factors: ["symbol", "group", "factor", "value", "status"],
   orders: ["phase", "date", "symbol", "side", "status", "price", "shares", "fee", "reason"],
   trades: ["phase", "symbol", "buyDate", "sellDate", "buyPrice", "sellPrice", "shares", "pnl", "returnRate"],
@@ -100,7 +103,10 @@ const localPage = ref(1);
 watch(() => props.job.jobId, () => { selectedPhase.value = "sampleOut"; localPage.value = 1; });
 watch(() => props.section, () => { localPage.value = 1; });
 const result = computed(() => props.job.result);
-const sections = computed(() => jobSections[props.job.kind]);
+const isBigTrades = computed(() => props.job.kind === "COLLECT" && result.value?.dataType === "TRADES");
+const sections = computed(() => isBigTrades.value
+  ? [{ key: "coverage", label: "数据覆盖" }, { key: "marketData", label: "大单成交明细" }] as const
+  : jobSections[props.job.kind]);
 const summary = computed(() => summaryFields[props.job.kind].flatMap((key) => {
   const value = result.value?.[key];
   const label = fieldNames[key] ?? key;
@@ -163,7 +169,10 @@ const curve = computed(() => {
 });
 const columns = computed(() => {
   const configured = tableFields[props.section];
-  return configured.filter((key) => !(props.phaseMode && key === "phase") && displayedRows.value.some((row) => Object.hasOwn(row, key)));
+  const hasCandidateStatus = props.section === "candidates" && displayedRows.value.some((row) => typeof row.coverageStatus === "string");
+  return configured.filter((key) => !(props.phaseMode && key === "phase")
+    && !(hasCandidateStatus && key === "eligible")
+    && (key === "coverageStatus" ? hasCandidateStatus : displayedRows.value.some((row) => Object.hasOwn(row, key))));
 });
 const eligibleForAi = computed(() => {
   if (!props.canRun || props.job.status !== "SUCCEEDED" || unavailable.value || !result.value?.dataVersion) return false;
@@ -209,15 +218,28 @@ function formatValue(value: QuantResultValue | undefined, field = ""): string {
   }
   if (typeof value !== "string") return "—";
   if (field === "signalAt") return formatQuantTime(value);
-  if (field === "coverageFrom" || field === "coverageTo") return value.replace("T", " ");
+  if (["coverageFrom", "coverageTo", "sourceWindowFrom", "sourceWindowTo"].includes(field)) return value.replace("T", " ");
+  if (field === "source") return formatQuantSource(value);
   if (field === "factor") return factorNames[value] ?? value;
   if (field === "mode") return value === "RECHECK" ? "重新校验" : "补齐缺口";
   return statusNames[value] ?? value;
 }
 
 function formatRowValue(row: QuantRecord, field: string): string {
+  if (field === "coverageStatus") return quantCandidateStatus(row);
+  if (props.section === "candidates" && field === "reason" && row.eligible === true) return "—";
+  if (props.section === "coverage" && field === "status" && typeof row.status === "string") {
+    const label = QUANT_RESEARCH_COVERAGE_LABELS[row.status];
+    if (label && (row.status !== "LIMITED" || props.job.kind === "RESEARCH")) return label;
+  }
   const percent = field === "value" && /^(return|relative|trend|volatility|yang_zhang|drawdown)_/.test(String(row.factor));
   return formatValue(row[field], percent ? "returnRate" : field);
+}
+
+function columnLabel(field: string): string {
+  if (field === "value" && props.section === "equity") return "组合净值";
+  if (field === "volume" && isBigTrades.value) return "成交量（股）";
+  return fieldNames[field] ?? field;
 }
 </script>
 
@@ -314,7 +336,7 @@ function formatRowValue(row: QuantRecord, field: string): string {
             </template>
           </el-table-column>
           <el-table-column
-            v-for="field in columns" :key="field" :label="field === 'value' && section === 'equity' ? '组合净值' : fieldNames[field]"
+            v-for="field in columns" :key="field" :label="columnLabel(field)"
             :min-width="field === 'reason' ? 180 : field === 'date' || field === 'time' ? 135 : 94"
           >
             <template #default="{ row }">{{ formatRowValue(row, field) }}</template>

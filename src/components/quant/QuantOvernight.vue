@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
 import type { QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
-import { quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES } from "@/utils/quant";
+import { quantCandidateStatus, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES } from "@/utils/quant";
 
 const props = defineProps<{
   canRun: boolean;
@@ -82,11 +82,6 @@ function keyOf(row: QuantRecord): string {
   return [row.assetType, row.group, row.symbol].join(":");
 }
 
-function stateOf(row: QuantRecord): string {
-  if (row.eligible === true) return "入选";
-  return /(?:缺少|缺失|缺口|不可用|未核验|不足|不齐)/.test(String(row.reason ?? "")) ? "数据不足" : "未入选";
-}
-
 function objects(value: unknown): QuantRecord[] {
   return Array.isArray(value) ? value.filter((item): item is QuantRecord => item !== null && typeof item === "object" && !Array.isArray(item)) : [];
 }
@@ -124,9 +119,12 @@ const strategyCounts = computed(() => record(result.value?.strategyCounts));
 const selectedCounts = computed(() => record(strategyCounts.value?.[strategy.value]));
 const assessedCount = computed(() => count(selectedCounts.value?.candidateCount));
 const eligibleCount = computed(() => count(selectedCounts.value?.eligibleCount));
+const riskCount = computed(() => count(result.value?.riskCount));
+const warmupCount = computed(() => count(result.value?.warmupCount));
 const coverageInsufficient = computed(() => detail.value?.quality === "UNAVAILABLE"
   || (count(result.value?.insufficientDataCount) ?? 0) > 0
-  || (count(result.value?.universeCount) !== undefined && result.value?.verifiedCount === 0));
+  || (riskCount.value === undefined && warmupCount.value === undefined
+    && count(result.value?.universeCount) !== undefined && result.value?.verifiedCount === 0));
 const selected = computed(() => rows.value.find((row) => keyOf(row) === selectedKey.value));
 const factors = computed(() => {
   const row = selected.value;
@@ -405,6 +403,8 @@ onUnmounted(() => {
       <dl class="overnight-summary">
         <div class="page-panel"><dt>研究池标的</dt><dd>{{ valueOf(result?.universeCount) }}</dd></div>
         <div class="page-panel"><dt>通过资格核验</dt><dd>{{ valueOf(result?.verifiedCount) }}</dd></div>
+        <div v-if="riskCount !== undefined" class="page-panel"><dt>风险</dt><dd>{{ valueOf(riskCount) }}</dd></div>
+        <div v-if="warmupCount !== undefined" class="page-panel"><dt>观察期未满</dt><dd>{{ valueOf(warmupCount) }}</dd></div>
         <div class="page-panel"><dt>数据不足</dt><dd>{{ valueOf(result?.insufficientDataCount) }}</dd></div>
         <div class="page-panel"><dt>当前策略评估</dt><dd>{{ valueOf(assessedCount) }}</dd></div>
         <div class="page-panel"><dt>当前策略入选</dt><dd>{{ valueOf(eligibleCount) }}</dd></div>
@@ -429,7 +429,7 @@ onUnmounted(() => {
                   <td><el-button link type="primary" class="overnight-button" :aria-pressed="selectedKey === keyOf(row)" @click="selectRow(row, $event)">{{ row.symbol }}</el-button></td>
                   <td>{{ row.assetType === "ETF" ? "ETF" : "股票" }}</td>
                   <td>{{ valueOf(row.score) }}</td>
-                  <td>{{ stateOf(row) }}<span v-if="row.eligible !== true && row.reason" class="overnight-reason">{{ row.reason }}</span></td>
+                  <td>{{ quantCandidateStatus(row) }}<span v-if="row.eligible !== true && row.reason" class="overnight-reason">{{ row.reason }}</span></td>
                 </tr>
               </tbody>
             </table>
