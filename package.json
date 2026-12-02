@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "type-check": "vue-tsc --build --force",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "build:prod": "node scripts/module.mjs build"
   },

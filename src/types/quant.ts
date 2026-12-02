@@ -2,8 +2,7 @@ import type { PageQuery, PageResponse } from "@/types/api";
 
 export type QuantJobKind = "COLLECT" | "RESEARCH" | "BACKTEST" | "AI_ANALYSIS";
 export type QuantJobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
-export type QuantAsset = "STOCK" | "ETF";
-export type QuantDailyAsset = QuantAsset | "INDEX";
+export type QuantDailyAsset = "STOCK" | "INDEX";
 export type QuantStrategy = "short" | "medium" | "long";
 export type QuantDataType = "DAILY" | "MINUTE" | "TRADES";
 export type QuantCollectMode = "FILL_GAPS" | "RECHECK";
@@ -28,7 +27,6 @@ export interface QuantParameters {
     dataType: QuantDataType;
     mode?: QuantCollectMode;
     assetType?: QuantDailyAsset;
-    group?: string;
     symbol?: string;
     symbols?: string[];
     startDate?: string;
@@ -36,10 +34,10 @@ export interface QuantParameters {
     tradeDate?: string;
     period?: QuantMinutePeriod;
   };
-  RESEARCH: { asOf: string; strategy?: QuantStrategy; assetType?: QuantAsset; group?: string };
+  RESEARCH: { asOf: string; strategy?: QuantStrategy; assetType?: "STOCK" };
   BACKTEST: {
-    assetType: QuantAsset;
-    group: string;
+    assetType: "STOCK";
+    group: "MAIN";
     strategy: QuantStrategy;
     sampleIn: QuantDates;
     validation: QuantDates;
@@ -86,21 +84,18 @@ export interface QuantRowsQuery extends PageQuery {
   symbol?: string;
 }
 
-export interface QuantEtfGroup { value: string; label: string }
-export interface QuantUniverse { etfGroups: QuantEtfGroup[] }
-
 export interface QuantBacktestOption {
   symbol: string;
-  assetType: QuantAsset;
-  group: string;
+  assetType: "STOCK";
+  group: "MAIN";
   benchmark: string;
   startDate: string;
   endDate: string;
 }
 
 export interface QuantBacktestOptionsQuery extends PageQuery {
-  assetType: QuantAsset;
-  group: string;
+  assetType: "STOCK";
+  group: "MAIN";
   startDate: string;
   endDate: string;
   keyword?: string;
@@ -111,14 +106,15 @@ export type QuantAuditScopeStatus = "READY" | "CALENDAR_UNVERIFIED" | "NON_TRADI
 
 export interface QuantCoverageAuditQuery extends PageQuery {
   tradeDate: string;
-  assetType: QuantAsset;
-  group: string;
+  assetType: "STOCK";
+  group: "MAIN";
   status?: QuantAuditStatus;
 }
 
 export interface QuantAuditRow {
   assetType: QuantDailyAsset;
   symbol: string;
+  securityName?: string;
   status: QuantAuditStatus;
   reason: string | null;
   benchmark?: string | null;

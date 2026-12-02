@@ -15,12 +15,23 @@ export const QUANT_STRATEGIES: Record<QuantStrategy, string> = {
   short: "短期 · 1–5 日", medium: "中期 · 6–60 日", long: "长期 · 61–250 日",
 };
 
+export const QUANT_WARMUP_LABEL = "数据正常 · 观察期未满";
+
 export const QUANT_RESEARCH_COVERAGE_LABELS: Readonly<Partial<Record<string, string>>> = {
-  RISK: "风险", WARMUP: "观察期未满", LIMITED: "数据不足", NOT_ELIGIBLE: "不参评",
+  RISK: "风险", WARMUP: QUANT_WARMUP_LABEL, LIMITED: "数据不足", NOT_ELIGIBLE: "不参评", EXEMPT: "免采",
 };
+
+export function quantExemptionReason(status: unknown, reason: unknown): string | undefined {
+  if ((status !== "EXEMPT" && status !== "NOT_ELIGIBLE") || typeof reason !== "string") return undefined;
+  if (/^(研究日|所选区间)?尚未上市$/.test(reason)) return "尚未上市";
+  if (/^(已有)?全天停牌(证据)?$/.test(reason)) return "全天停牌";
+  return undefined;
+}
 
 export function quantCandidateStatus(row: QuantRecord): string {
   if (row.eligible === true) return "入选";
+  const exemption = quantExemptionReason(row.coverageStatus, row.reason);
+  if (exemption) return `免采 · ${exemption}`;
   if (typeof row.coverageStatus === "string") {
     const label = QUANT_RESEARCH_COVERAGE_LABELS[row.coverageStatus];
     if (label) return label;
@@ -54,7 +65,14 @@ export function formatQuantTime(value: string): string {
 }
 
 export function formatQuantSource(source: string): string {
-  return source === "akshare:sina" ? "AKShare · 新浪" : source;
+  if (source === "akshare:sina") return "AKShare · 新浪";
+  if (source === "tencent:securities") return "腾讯证券";
+  return source;
+}
+
+export function formatQuantSecurityName(name: unknown): string {
+  const label = typeof name === "string" ? name.trim() : "";
+  return label || "—";
 }
 
 function validRange(range: QuantDates): boolean {
@@ -73,7 +91,6 @@ export function validateQuantDraft(draft: QuantDraft): string {
       if (params.symbol && (!params.assetType || !(params.assetType === "INDEX" ? /^(sh|sz)\d{6}$/ : /^\d{6}$/).test(params.symbol))) {
         return "请输入与资产类型匹配的证券代码";
       }
-      if (params.assetType === "ETF" && !params.symbol && !params.group) return "请选择 ETF 类别或填写基金代码";
       if (params.assetType === "INDEX" && !params.symbol) return "请输入指数代码";
       if (Boolean(params.startDate) !== Boolean(params.endDate)) return "开始日期和结束日期须同时填写";
       if (params.startDate && params.endDate && params.startDate > params.endDate) return "开始日期须早于或等于结束日期";
@@ -82,10 +99,9 @@ export function validateQuantDraft(draft: QuantDraft): string {
     case "RESEARCH":
       if (!draft.parameters.asOf) return "请选择研究日期";
       if (draft.parameters.asOf > latestResearchDate()) return "请选择已收盘的研究日期（北京时间）";
-      return draft.parameters.assetType === "ETF" && !draft.parameters.group ? "请选择 ETF 类别" : "";
+      return "";
     case "BACKTEST": {
-      const { sampleIn, validation, sampleOut, group, costs, sourceJobId, symbols } = draft.parameters;
-      if (!group) return "请输入可比组";
+      const { sampleIn, validation, sampleOut, costs, sourceJobId, symbols } = draft.parameters;
       if (![sampleIn, validation, sampleOut].every(validRange)) return "请填写每个回测区间的起止日期";
       if (sampleIn.endDate >= validation.startDate || validation.endDate >= sampleOut.startDate) return "样本内、验证、样本外区间须按时间递进且互不重叠";
       const hasSourceJob = Boolean(sourceJobId);

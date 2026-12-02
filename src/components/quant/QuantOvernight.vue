@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
 import type { QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
-import { quantCandidateStatus, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES } from "@/utils/quant";
+import { formatQuantSecurityName, formatQuantTime, quantCandidateStatus, quantExemptionReason, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL } from "@/utils/quant";
 
 const props = defineProps<{
   canRun: boolean;
@@ -65,13 +65,10 @@ function dateOf(job: QuantJob): string {
   return quantResearchDate(job) ?? "";
 }
 
-function scopeText(job?: QuantJob): string {
-  const scope = job?.result;
-  if (scope?.assetType === "ETF") {
-    const group = scope.group;
-    return typeof group === "string" ? `ETF · ${group}` : "ETF";
-  }
-  return scope?.assetType === "STOCK" ? "沪深主板 A 股" : "盘后研究";
+function batchLabel(job: QuantJob): string {
+  const status = job.quality === "UNAVAILABLE" ? "数据不可用" : QUANT_STATUSES[job.status];
+  return [dateOf(job) || "等待研究日期", job.result?.recomputedAfterBackfill === true ? "补采后重算" : "", status]
+    .filter(Boolean).join(" · ");
 }
 
 function isEvaluated(job: QuantJob): boolean {
@@ -209,7 +206,7 @@ async function loadHistory(background = false): Promise<void> {
     const first = await getQuantJobs({ kind: "RESEARCH", pageNum: 1, pageSize: 10 });
     if (version !== listVersion) return;
     const entries = first.list.filter((job) => job.kind === "RESEARCH");
-    latest.value = entries.find((job) => job.result?.assetType !== "ETF");
+    latest.value = entries[0];
     const isStockResult = (job: QuantJob) => isEvaluated(job) && job.quality !== "UNAVAILABLE" && job.result?.assetType === "STOCK";
     for (let pageNum = 2; !entries.some(isStockResult) && (pageNum - 1) * 10 < first.total; pageNum += 1) {
       const page = await getQuantJobs({ kind: "RESEARCH", pageNum, pageSize: 10 });
@@ -369,7 +366,7 @@ onUnmounted(() => {
         <el-select size="large" id="quant-batch-filter" v-model="selectedId" aria-label="研究批次" placeholder="选择盘后批次" :disabled="!history.length" @change="selectBatch">
           <el-option
             v-for="item in history" :key="item.jobId" :value="item.jobId"
-            :label="`${dateOf(item) || '等待研究日期'} · ${scopeText(item)} · ${item.quality === 'UNAVAILABLE' ? '数据不可用' : QUANT_STATUSES[item.status]}`"
+            :label="batchLabel(item)"
           />
         </el-select>
       </div>
@@ -380,6 +377,10 @@ onUnmounted(() => {
         </el-select>
       </div>
     </div>
+    <p v-if="result?.recomputedAfterBackfill === true || typeof result?.signalAt === 'string'" class="overnight-evidence">
+      <el-tag v-if="result?.recomputedAfterBackfill === true" size="small" effect="plain">补采后重算</el-tag>
+      <span v-if="typeof result?.signalAt === 'string'">证据截止 <time :datetime="result.signalAt">{{ formatQuantTime(result.signalAt) }}</time></span>
+    </p>
     <p v-if="latestNotice" class="overnight-warning" role="status">{{ latestNotice }}</p>
     <p v-if="listError || detailError" class="overnight-warning" role="alert">
       {{ listError || detailError }}
@@ -404,7 +405,7 @@ onUnmounted(() => {
         <div class="page-panel"><dt>研究池标的</dt><dd>{{ valueOf(result?.universeCount) }}</dd></div>
         <div class="page-panel"><dt>通过资格核验</dt><dd>{{ valueOf(result?.verifiedCount) }}</dd></div>
         <div v-if="riskCount !== undefined" class="page-panel"><dt>风险</dt><dd>{{ valueOf(riskCount) }}</dd></div>
-        <div v-if="warmupCount !== undefined" class="page-panel"><dt>观察期未满</dt><dd>{{ valueOf(warmupCount) }}</dd></div>
+        <div v-if="warmupCount !== undefined" class="page-panel"><dt>{{ QUANT_WARMUP_LABEL }}</dt><dd>{{ valueOf(warmupCount) }}</dd></div>
         <div class="page-panel"><dt>数据不足</dt><dd>{{ valueOf(result?.insufficientDataCount) }}</dd></div>
         <div class="page-panel"><dt>当前策略评估</dt><dd>{{ valueOf(assessedCount) }}</dd></div>
         <div class="page-panel"><dt>当前策略入选</dt><dd>{{ valueOf(eligibleCount) }}</dd></div>
@@ -420,16 +421,19 @@ onUnmounted(() => {
           <p v-else-if="rowsBusy" role="status">正在读取候选…</p>
           <p v-else-if="eligibleCount === undefined" role="status">该批次没有此策略的评估结果</p>
           <p v-else-if="eligibleCount === 0" role="status">{{ coverageInsufficient ? "覆盖不足，暂无可确认的候选" : assessedCount ? "无合格候选" : "该批次没有此策略的评估结果" }}</p>
-          <div class="overnight-scroll">
+          <div class="overnight-scroll" role="region" aria-label="候选表格" tabindex="0">
             <table v-if="rows.length">
-              <thead><tr><th scope="col">排名</th><th scope="col">证券代码</th><th scope="col">资产</th><th scope="col">综合分</th><th scope="col">状态</th></tr></thead>
+              <thead><tr><th scope="col">排名</th><th scope="col">证券代码</th><th scope="col">证券名称</th><th scope="col">综合分</th><th scope="col">状态</th></tr></thead>
               <tbody>
                 <tr v-for="row in rows" :key="keyOf(row)" :class="{ 'overnight-selected': selectedKey === keyOf(row) }">
                   <td>{{ valueOf(row.rank) }}</td>
                   <td><el-button link type="primary" class="overnight-button" :aria-pressed="selectedKey === keyOf(row)" @click="selectRow(row, $event)">{{ row.symbol }}</el-button></td>
-                  <td>{{ row.assetType === "ETF" ? "ETF" : "股票" }}</td>
+                  <td class="overnight-security-name">{{ formatQuantSecurityName(row.securityName) }}</td>
                   <td>{{ valueOf(row.score) }}</td>
-                  <td>{{ quantCandidateStatus(row) }}<span v-if="row.eligible !== true && row.reason" class="overnight-reason">{{ row.reason }}</span></td>
+                  <td>
+                    {{ quantCandidateStatus(row) }}
+                    <span v-if="row.eligible !== true && row.reason && !quantExemptionReason(row.coverageStatus, row.reason)" class="overnight-reason">{{ row.reason }}</span>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -501,6 +505,7 @@ onUnmounted(() => {
 .overnight-summary > div, .overnight-card { padding: 14px; min-width: 0; }
 .overnight-summary dt, .overnight-reason { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-summary dd { color: var(--color-text); font-size: 21px; font-weight: 650; margin: 3px 0 0; }
+.overnight-evidence { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--color-text-secondary); font-size: 13px; margin: 0; }
 .overnight-warning { color: var(--color-text); background: var(--color-warning-soft, var(--color-surface-subtle)); border-inline-start: 3px solid var(--color-warning, var(--color-border-strong)); margin: 0; padding: 8px 12px; }
 ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: start; gap: 14px; }
@@ -509,9 +514,11 @@ ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-card h2 { font-size: 17px; }
 .overnight-card h3 { font-size: 14px; }
 .overnight-scroll { overflow-x: auto; }
+.overnight-scroll:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .overnight-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .overnight-scroll th, .overnight-scroll td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--color-border); vertical-align: top; }
 .overnight-scroll th { white-space: nowrap; background: var(--color-surface-subtle); }
+.overnight-security-name { min-width: 96px; overflow-wrap: anywhere; }
 .overnight-selected { background: var(--color-primary-soft); }
 .overnight-reason { display: block; overflow-wrap: anywhere; }
 .overnight-button { justify-self: start; min-height: 36px; padding: 3px 7px; }

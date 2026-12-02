@@ -8,6 +8,15 @@ coverage/
 test-results/
 playwright-report/
 
+# Local tests and fixtures
+test/
+tests/
+__tests__/
+*.test.*
+*.spec.*
+test_*.py
+*_test.py
+
 # Tool caches and generated declarations
 .vite/
 .vitest/

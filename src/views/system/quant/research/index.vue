@@ -497,7 +497,7 @@ onUnmounted(() => {
 .quant-read-panel :deep(.el-button) { min-height: 44px; margin: 0; }
 .quant-read-panel :deep(.quant-read-scroll) { overflow-x: auto; min-width: 0; }
 .quant-read-panel :deep(.quant-read-scroll:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-.quant-read-panel :deep(.quant-audit-table) { min-width: 662px; }
+.quant-read-panel :deep(.quant-audit-table) { min-width: 836px; }
 .quant-read-panel :deep(.quant-minute-table) { min-width: 625px; }
 .quant-read-panel :deep(.quant-read-pagination) { justify-content: end; overflow: auto; }
 .quant-read-panel :deep(.quant-read-error) { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }

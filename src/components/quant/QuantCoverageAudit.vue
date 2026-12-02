@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from "vue";
 
-import { createQuantJob, getQuantCoverageAudit, getQuantUniverse } from "@/api/quant";
-import type { QuantAuditRow, QuantAuditScopeStatus, QuantAuditStatus, QuantCoverageAuditPage, QuantCoverageAuditQuery, QuantDailyAsset, QuantEtfGroup } from "@/types/quant";
-import { latestResearchDate, quantRequestId } from "@/utils/quant";
+import { createQuantJob, getQuantCoverageAudit } from "@/api/quant";
+import type { QuantAuditRow, QuantAuditScopeStatus, QuantAuditStatus, QuantCoverageAuditPage, QuantCoverageAuditQuery, QuantDailyAsset } from "@/types/quant";
+import { formatQuantSecurityName, latestResearchDate, quantExemptionReason, quantRequestId } from "@/utils/quant";
 
 const props = defineProps<{ canRun: boolean }>();
 const emit = defineEmits<{ tasks: [] }>();
 const PAGE_SIZE = 20;
-const assets: Record<QuantDailyAsset, string> = { STOCK: "股票", ETF: "ETF", INDEX: "指数" };
+const assets: Record<QuantDailyAsset, string> = { STOCK: "股票", INDEX: "基准指数" };
 const statuses: Record<QuantAuditStatus, { label: string; tag: "success" | "info" | "danger" | "warning" }> = {
   COVERED: { label: "已覆盖", tag: "success" },
   EXEMPT: { label: "免采", tag: "info" },
@@ -23,12 +23,9 @@ const scopeMessages: Record<QuantAuditScopeStatus, string> = {
   UNIVERSE_UNVERIFIED: "缺少所选日期的证券池归档",
 };
 
-const filters = reactive<Pick<QuantCoverageAuditQuery, "tradeDate" | "assetType" | "status"> & { group: string }>({
-  tradeDate: latestResearchDate(), assetType: "STOCK", group: "",
+const filters = reactive<Pick<QuantCoverageAuditQuery, "tradeDate" | "status">>({
+  tradeDate: latestResearchDate(),
 });
-const etfGroups = ref<QuantEtfGroup[]>();
-const groupsBusy = ref(false);
-const groupsError = ref(false);
 const result = ref<QuantCoverageAuditPage>();
 const page = ref(1);
 const busy = ref(false);
@@ -38,25 +35,9 @@ const submitting = ref(false);
 const submissionError = ref("");
 const acceptedCount = ref(0);
 const retryIds = new Map<string, string>();
-const canQuery = computed(() => Boolean(filters.tradeDate && (filters.assetType === "STOCK" || filters.group)));
+const canQuery = computed(() => Boolean(filters.tradeDate));
 let version = 0;
 
-async function loadGroups(): Promise<void> {
-  if (etfGroups.value || groupsBusy.value) return;
-  groupsBusy.value = true;
-  groupsError.value = false;
-  try {
-    etfGroups.value = (await getQuantUniverse()).etfGroups;
-  } catch {
-    groupsError.value = true;
-  } finally {
-    groupsBusy.value = false;
-  }
-}
-
-watch(() => filters.assetType, (asset) => {
-  if (asset === "ETF") void loadGroups();
-});
 watch(filters, () => {
   ++version;
   busy.value = false;
@@ -79,7 +60,7 @@ async function load(next = 1): Promise<void> {
   error.value = "";
   try {
     const response = await getQuantCoverageAudit({
-      ...filters, group: filters.assetType === "STOCK" ? "MAIN" : filters.group, status: filters.status || undefined,
+      tradeDate: filters.tradeDate, assetType: "STOCK", group: "MAIN", status: filters.status || undefined,
       pageNum: next, pageSize: PAGE_SIZE,
     });
     if (requestVersion !== version) return;
@@ -99,6 +80,11 @@ async function load(next = 1): Promise<void> {
 
 function rowKey(row: QuantAuditRow): string {
   return `${row.assetType}:${row.symbol}`;
+}
+
+function statusLabel(row: QuantAuditRow): string {
+  const exemption = quantExemptionReason(row.status, row.reason);
+  return exemption ? `免采 · ${exemption}` : statuses[row.status].label;
 }
 
 function select(row: QuantAuditRow, checked: boolean): void {
@@ -123,7 +109,6 @@ async function submitRecheck(): Promise<void> {
       const symbols = [...new Set(rows.map((row) => row.symbol))].sort();
       const parameters = {
         dataType: "DAILY", mode: "RECHECK", assetType, symbols, startDate: tradeDate, endDate: tradeDate,
-        ...(assetType === "ETF" ? { group: filters.group } : {}),
       } as const;
       const key = JSON.stringify(parameters);
       const requestId = retryIds.get(key) ?? quantRequestId();
@@ -161,19 +146,6 @@ async function submitRecheck(): Promise<void> {
         <el-date-picker v-model="filters.tradeDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="submitting" aria-label="交易日期" value-on-clear="" />
       </label>
       <label class="quant-read-field">
-        <span>资产范围</span>
-        <el-select v-model="filters.assetType" size="large" :disabled="submitting" aria-label="资产范围">
-          <el-option value="STOCK" label="沪深主板 A 股" />
-          <el-option value="ETF" label="ETF" />
-        </el-select>
-      </label>
-      <label v-if="filters.assetType === 'ETF'" class="quant-read-field">
-        <span>ETF 类别</span>
-        <el-select v-model="filters.group" size="large" :loading="groupsBusy" :disabled="submitting" aria-label="ETF 类别">
-          <el-option v-for="group in etfGroups" :key="group.value" :value="group.value" :label="group.label" />
-        </el-select>
-      </label>
-      <label class="quant-read-field">
         <span>覆盖状态</span>
         <el-select v-model="filters.status" size="large" clearable placeholder="全部状态" :disabled="submitting" aria-label="覆盖状态">
           <el-option v-for="(status, key) in statuses" :key="key" :value="key" :label="status.label" />
@@ -181,9 +153,6 @@ async function submitRecheck(): Promise<void> {
       </label>
       <el-button type="primary" native-type="submit" :disabled="!canQuery || submitting" :loading="busy">查询</el-button>
     </form>
-    <p v-if="filters.assetType === 'ETF' && groupsError" class="quant-read-error" role="alert">
-      ETF 类别加载失败 <el-button link type="primary" @click="loadGroups">重试</el-button>
-    </p>
     <p v-if="error" class="quant-read-error" role="alert">{{ error }} <el-button link type="primary" @click="load(page)">重试</el-button></p>
 
     <template v-if="result">
@@ -206,19 +175,22 @@ async function submitRecheck(): Promise<void> {
               </template>
             </el-table-column>
             <el-table-column prop="symbol" label="证券代码" min-width="110" />
-            <el-table-column label="资产" width="82">
+            <el-table-column prop="securityName" label="证券名称" min-width="128">
+              <template #default="{ row }">{{ formatQuantSecurityName(row.securityName) }}</template>
+            </el-table-column>
+            <el-table-column label="资产" width="92">
               <template #default="{ row }">{{ assets[(row as QuantAuditRow).assetType] }}</template>
             </el-table-column>
             <el-table-column prop="benchmark" label="基准" min-width="104">
               <template #default="{ row }">{{ row.benchmark || "—" }}</template>
             </el-table-column>
-            <el-table-column label="状态" width="96">
+            <el-table-column label="状态" width="132">
               <template #default="{ row }">
-                <el-tag size="small" :type="statuses[(row as QuantAuditRow).status].tag">{{ statuses[(row as QuantAuditRow).status].label }}</el-tag>
+                <el-tag size="small" :type="statuses[(row as QuantAuditRow).status].tag">{{ statusLabel(row as QuantAuditRow) }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column prop="reason" label="说明" min-width="200">
-              <template #default="{ row }">{{ row.reason || "—" }}</template>
+              <template #default="{ row }">{{ (!quantExemptionReason(row.status, row.reason) && row.reason) || "—" }}</template>
             </el-table-column>
           </el-table>
         </div>

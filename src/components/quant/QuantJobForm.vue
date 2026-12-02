@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
 
-import { getQuantBacktestOptions, getQuantJobs, getQuantUniverse } from "@/api/quant";
-import type { QuantAsset, QuantBacktestOption, QuantCollectMode, QuantCost, QuantDates, QuantDataType, QuantDraft, QuantEtfGroup, QuantJob, QuantJobKind, QuantMinutePeriod, QuantStrategy } from "@/types/quant";
+import { getQuantBacktestOptions, getQuantJobs } from "@/api/quant";
+import type { QuantBacktestOption, QuantCollectMode, QuantCost, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantJob, QuantJobKind, QuantMinutePeriod, QuantStrategy } from "@/types/quant";
 import { latestResearchDate, QUANT_KINDS, QUANT_MINUTE_PERIODS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
 
 const props = defineProps<{
@@ -18,10 +18,9 @@ const emit = defineEmits<{ submit: [draft: QuantDraft] }>();
 const kind = ref<QuantJobKind>(props.initialKind);
 const collect = reactive({
   dataType: "DAILY" as QuantDataType,
-  assetType: "STOCK" as QuantAsset | "INDEX",
+  assetType: "STOCK" as QuantDailyAsset,
   mode: "FILL_GAPS" as QuantCollectMode,
   symbol: "",
-  group: "",
   startDate: "",
   endDate: "",
   tradeDate: shanghaiDate(),
@@ -34,11 +33,9 @@ function isAfterLastClosedDay(day: Date): boolean {
   return day.getTime() > lastClosedDay;
 }
 
-const research = reactive({ asOf: props.initialResearchDate ?? lastClosedDate, strategy: "" as QuantStrategy | "", assetType: "STOCK" as QuantAsset, group: "" });
+const research = reactive({ asOf: props.initialResearchDate ?? lastClosedDate, strategy: "" as QuantStrategy | "" });
 const backtest = reactive({
-  assetType: "STOCK" as QuantAsset,
   strategy: "short" as QuantStrategy,
-  group: "MAIN",
   source: "job" as "job" | "symbols",
   sourceJobId: "",
   symbols: [] as string[],
@@ -56,33 +53,6 @@ const ranges: ["sampleIn" | "validation" | "sampleOut", string][] = [
 ];
 const error = ref("");
 const errorText = ref<HTMLElement>();
-const etfGroups = ref<QuantEtfGroup[]>();
-const groupsBusy = ref(false);
-const groupsError = ref(false);
-const needsEtfGroups = computed(() => (kind.value === "RESEARCH" && research.assetType === "ETF")
-  || (kind.value === "COLLECT" && collect.dataType === "DAILY" && collect.assetType === "ETF" && !collect.symbol.trim())
-  || (kind.value === "BACKTEST" && backtest.assetType === "ETF"));
-const etfGroup = computed({
-  get: () => kind.value === "BACKTEST" ? backtest.group : kind.value === "RESEARCH" ? research.group : collect.group,
-  set: (value: string) => {
-    if (kind.value === "BACKTEST") backtest.group = value;
-    else if (kind.value === "RESEARCH") research.group = value;
-    else collect.group = value;
-  },
-});
-
-async function loadEtfGroups(): Promise<void> {
-  if (etfGroups.value || groupsBusy.value) return;
-  groupsBusy.value = true;
-  groupsError.value = false;
-  try {
-    etfGroups.value = (await getQuantUniverse()).etfGroups;
-  } catch {
-    groupsError.value = true;
-  } finally {
-    groupsBusy.value = false;
-  }
-}
 
 const SOURCE_PAGE_SIZE = 20;
 const researchJobs = ref<QuantJob[]>([]);
@@ -100,9 +70,9 @@ const symbolTotal = ref(0);
 const symbolKeyword = ref("");
 let symbolVersion = 0;
 
-const canQuerySymbols = computed(() => Boolean(backtest.group && backtest.sampleIn.startDate && backtest.sampleOut.endDate)
+const canQuerySymbols = computed(() => Boolean(backtest.sampleIn.startDate && backtest.sampleOut.endDate)
   && backtest.sampleIn.startDate <= backtest.sampleOut.endDate);
-const canQueryResearchJobs = computed(() => Boolean(backtest.group && backtest.sampleIn.startDate));
+const canQueryResearchJobs = computed(() => Boolean(backtest.sampleIn.startDate));
 
 function researchScopeMatches(job: QuantJob): boolean {
   const result = job.result;
@@ -110,14 +80,11 @@ function researchScopeMatches(job: QuantJob): boolean {
   return job.kind === "RESEARCH" && job.status === "SUCCEEDED" && typeof result?.asOf === "string"
     && result.asOf < backtest.sampleIn.startDate
     && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0
-    && result.assetType === backtest.assetType && result.group === backtest.group;
+    && result.assetType === "STOCK" && result.group === "MAIN";
 }
 
 function jobLabel(job: QuantJob): string {
-  const asset = backtest.assetType === "ETF"
-    ? etfGroups.value?.find((group) => group.value === backtest.group)?.label ?? backtest.group
-    : "沪深主板 A 股";
-  return `${job.result?.asOf} · ${asset}`;
+  return `${job.result?.asOf}${job.result?.recomputedAfterBackfill === true ? " · 补采后重算" : ""}`;
 }
 
 async function loadResearchJobs(): Promise<void> {
@@ -152,8 +119,8 @@ async function loadSymbols(): Promise<void> {
   symbolsError.value = false;
   try {
     const result = await getQuantBacktestOptions({
-      assetType: backtest.assetType,
-      group: backtest.group.trim(),
+      assetType: "STOCK",
+      group: "MAIN",
       startDate: backtest.sampleIn.startDate,
       endDate: backtest.sampleOut.endDate,
       ...(symbolKeyword.value.trim() ? { keyword: symbolKeyword.value.trim() } : {}),
@@ -161,7 +128,7 @@ async function loadSymbols(): Promise<void> {
       pageSize: SOURCE_PAGE_SIZE,
     });
     if (version !== symbolVersion) return;
-    symbolOptions.value = result.list.filter((option) => option.assetType === backtest.assetType && option.group === backtest.group);
+    symbolOptions.value = result.list;
     symbolTotal.value = result.total;
   } catch {
     if (version === symbolVersion) symbolsError.value = true;
@@ -212,16 +179,7 @@ watch(() => [props.initialKind, props.sourceJobId, props.sourceSymbol] as const,
   ai.symbol = sourceSymbol ?? "";
 });
 watch(kind, () => { error.value = ""; });
-watch(needsEtfGroups, (needed) => { if (needed) void loadEtfGroups(); }, { immediate: true });
-watch(() => backtest.assetType, (assetType) => {
-  backtest.group = assetType === "ETF" ? "" : "MAIN";
-});
-watch(() => [backtest.assetType, backtest.group] as const, () => {
-  backtest.sourceJobId = "";
-  backtest.symbols = [];
-  symbolKeyword.value = "";
-});
-watch(() => [kind.value, backtest.source, backtest.group, backtest.sampleIn.startDate] as const, ([currentKind, source]) => {
+watch(() => [kind.value, backtest.source, backtest.sampleIn.startDate] as const, ([currentKind, source]) => {
   clearResearchJobs();
   if (currentKind === "BACKTEST" && source === "job") void loadResearchJobs();
 }, { immediate: true });
@@ -229,7 +187,7 @@ watch(() => backtest.sampleIn.startDate, () => { backtest.sourceJobId = ""; });
 watch(() => [backtest.sampleIn.startDate, backtest.sampleOut.endDate] as const, () => {
   backtest.symbols = [];
 });
-watch(() => [kind.value, backtest.source, backtest.group, backtest.sampleIn.startDate, backtest.sampleOut.endDate, symbolKeyword.value] as const,
+watch(() => [kind.value, backtest.source, backtest.sampleIn.startDate, backtest.sampleOut.endDate, symbolKeyword.value] as const,
   ([currentKind, source]) => {
     clearSymbolOptions();
     if (currentKind === "BACKTEST" && source === "symbols") void loadSymbols();
@@ -253,8 +211,8 @@ function collectDraft(): QuantDraft {
     return { kind: "COLLECT", parameters: {
       dataType: "DAILY",
       mode: collect.mode,
-      ...(symbol ? { symbol, assetType: collect.assetType } : collect.assetType === "STOCK" ? {} : { assetType: collect.assetType }),
-      ...(!symbol && collect.assetType === "ETF" && collect.group ? { group: collect.group } : {}),
+      assetType: collect.assetType,
+      ...(symbol ? { symbol } : {}),
       ...(collect.startDate ? { startDate: collect.startDate } : {}),
       ...(collect.endDate ? { endDate: collect.endDate } : {}),
     } };
@@ -271,12 +229,11 @@ function buildDraft(): QuantDraft {
     case "RESEARCH": return { kind: "RESEARCH", parameters: {
       asOf: research.asOf,
       ...(research.strategy ? { strategy: research.strategy } : {}),
-      assetType: research.assetType,
-      ...(research.assetType === "ETF" && research.group ? { group: research.group } : {}),
+      assetType: "STOCK",
     } };
     case "BACKTEST": return { kind: "BACKTEST", parameters: {
-      assetType: backtest.assetType,
-      group: backtest.group.trim(),
+      assetType: "STOCK",
+      group: "MAIN",
       strategy: backtest.strategy,
       sampleIn: rangeOf(backtest.sampleIn),
       validation: rangeOf(backtest.validation),
@@ -332,8 +289,7 @@ async function submit() {
             <label for="quant-asset-type">资产类型</label>
             <el-select size="large" id="quant-asset-type" v-model="collect.assetType" :disabled="busy" aria-label="资产类型">
               <el-option value="STOCK" label="沪深主板 A 股" />
-              <el-option value="ETF" label="ETF" />
-              <el-option value="INDEX" label="指数" />
+              <el-option value="INDEX" label="基准指数" />
             </el-select>
           </div>
           <div v-if="collect.dataType === 'DAILY'" class="quant-field">
@@ -378,35 +334,15 @@ async function submit() {
             <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
           </el-select>
         </div>
-        <div class="quant-field">
-          <label for="quant-asset-type">资产类型</label>
-          <el-select size="large" id="quant-asset-type" v-model="research.assetType" :disabled="busy" aria-label="资产类型">
-            <el-option value="STOCK" label="沪深主板 A 股" />
-            <el-option value="ETF" label="ETF" />
-          </el-select>
-        </div>
         <p id="quant-research-date-hint" class="quant-form-hint quant-research-date-hint">按所选日期研究，使用北京时间。当天研究在收盘后开放。</p>
       </div>
 
       <template v-else-if="kind === 'BACKTEST'">
         <div class="quant-form-grid">
           <div class="quant-field">
-            <label for="quant-asset-type">资产类型</label>
-            <el-select size="large" id="quant-asset-type" v-model="backtest.assetType" :disabled="busy" aria-label="资产类型">
-              <el-option value="STOCK" label="沪深主板 A 股" />
-              <el-option value="ETF" label="ETF" />
-            </el-select>
-          </div>
-          <div class="quant-field">
             <label for="quant-job-strategy">策略</label>
             <el-select size="large" id="quant-job-strategy" v-model="backtest.strategy" :disabled="busy" aria-label="策略">
               <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
-            </el-select>
-          </div>
-          <div v-if="backtest.assetType === 'ETF'" class="quant-field">
-            <label for="quant-etf-category">ETF 类别</label>
-            <el-select size="large" id="quant-etf-category" v-model="etfGroup" :disabled="busy || groupsBusy || !etfGroups?.length" :placeholder="groupsBusy ? '加载类别…' : '选择类别'" aria-label="ETF 类别">
-              <el-option v-for="group in etfGroups" :key="group.value" :value="group.value" :label="group.label" />
             </el-select>
           </div>
         </div>
@@ -441,7 +377,7 @@ async function submit() {
                 </el-radio>
               </el-radio-group>
               <p v-if="!researchJobs.length && !researchJobsBusy" class="quant-form-hint" role="status">
-                {{ !backtest.group ? "请先选择 ETF 类别。" : !canQueryResearchJobs ? "请先填写样本内开始日期。" : "本页没有早于样本内开始日期的合格研究任务。" }}
+                {{ canQueryResearchJobs ? "本页没有早于样本内开始日期的合格研究任务。" : "请先填写样本内开始日期。" }}
               </p>
               <p v-if="researchJobsBusy" class="quant-form-hint" role="status">正在读取已完成研究任务…</p>
             </div>
@@ -456,7 +392,7 @@ async function submit() {
               <span>搜索标的</span>
               <el-input v-model.trim="symbolKeyword" size="large" placeholder="证券代码" aria-label="搜索标的" :disabled="busy || !canQuerySymbols" />
             </label>
-            <p v-if="!canQuerySymbols" class="quant-form-hint" role="status">{{ backtest.group ? "请先填写有效的样本内开始日期和样本外结束日期。" : "请先选择 ETF 类别。" }}</p>
+            <p v-if="!canQuerySymbols" class="quant-form-hint" role="status">请先填写有效的样本内开始日期和样本外结束日期。</p>
             <p v-if="backtest.symbols.length" class="quant-form-hint" role="status">已选 {{ backtest.symbols.length }} 只标的</p>
             <p v-if="canQuerySymbols && symbolsError" class="quant-form-error" role="alert">标的列表读取失败 <el-button text @click="loadSymbols">重试</el-button></p>
             <div v-else-if="canQuerySymbols" class="quant-source-list" :aria-busy="symbolsBusy">
@@ -481,16 +417,6 @@ async function submit() {
         <label class="quant-field"><span>来源任务 ID</span><el-input v-model.trim="ai.resultJobId" size="large" :disabled="busy" aria-label="来源任务 ID" /></label>
         <label class="quant-field"><span>证券代码（可选）</span><el-input v-model.trim="ai.symbol" size="large" :disabled="busy" aria-label="证券代码（可选）" /></label>
       </div>
-      <template v-if="needsEtfGroups">
-        <div v-if="kind !== 'BACKTEST'" class="quant-field">
-          <label for="quant-etf-category">ETF 类别</label>
-          <el-select size="large" id="quant-etf-category" v-model="etfGroup" :disabled="busy || groupsBusy || !etfGroups?.length" :placeholder="groupsBusy ? '加载类别…' : '选择类别'" aria-label="ETF 类别">
-            <el-option v-for="group in etfGroups" :key="group.value" :value="group.value" :label="group.label" />
-          </el-select>
-        </div>
-        <p v-if="groupsError" class="quant-form-error" role="alert">ETF 类别读取失败 <el-button text @click="loadEtfGroups">重试</el-button></p>
-        <p v-else-if="etfGroups && !etfGroups.length" class="quant-form-hint" role="status">暂无可用 ETF 类别。</p>
-      </template>
     </fieldset>
     <p v-if="error || serverError" ref="errorText" role="alert" tabindex="-1" class="quant-form-error">{{ error || serverError }}</p>
     <el-button type="primary" native-type="submit" :loading="busy" :disabled="busy">{{ kind === "RESEARCH" ? "提交研究" : "提交申请" }}</el-button>
