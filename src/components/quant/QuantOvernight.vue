@@ -2,18 +2,26 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
-import type { QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
-import { formatQuantSecurityName, formatQuantTime, quantCandidateStatus, quantExemptionReason, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL } from "@/utils/quant";
+import QuantFundamentals from "@/components/quant/QuantFundamentals.vue";
+import type { QuantFundamentalsCollection, QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
+import {
+  formatQuantFactorContribution, formatQuantFactorDiagnostics, formatQuantFactorPercentile, formatQuantFactorValue,
+  formatQuantSecurityName, formatQuantTime, quantCandidateStatus, quantExemptionReason, quantFactorLabel,
+  quantFactorMissing, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL,
+} from "@/utils/quant";
 
 const props = defineProps<{
   canRun: boolean;
   revision: number;
   jobId?: string;
   aiSubmission?: { job: QuantJob; resultJobId: string; symbol?: string };
+  fundamentalsCollections?: Record<string, QuantFundamentalsCollection>;
 }>();
 const emit = defineEmits<{
   analyze: [jobId: string, symbol: string];
   records: [];
+  collectFundamentals: [symbol: string];
+  collectionRecord: [job: QuantJob];
   selection: [job: QuantJob, explicit: boolean];
   customResearch: [];
 }>();
@@ -21,6 +29,8 @@ const latest = ref<QuantJob>();
 const history = ref<QuantJob[]>([]);
 const selectedId = ref("");
 const strategy = ref<QuantStrategy>("short");
+const keywordInput = ref("");
+const keyword = ref("");
 const busy = ref(false);
 const detailBusy = ref(false);
 const listError = ref("");
@@ -38,7 +48,7 @@ const factorsBusy = ref(false);
 const factorsError = ref(false);
 let factorsVersion = 0;
 const selectedKey = ref("");
-const activePanel = ref<"factors" | "ai">("factors");
+const activePanel = ref<"factors" | "fundamentals" | "ai">("factors");
 const narrow = ref(false);
 const drawer = ref(false);
 const drawerReady = ref(false);
@@ -52,13 +62,6 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let media: MediaQueryList | undefined;
 let rowTrigger: HTMLElement | undefined;
 
-const labels: Record<string, string> = {
-  return_5d: "5 日动量", relative_20d: "20 日相对强度", relative_60d: "60 日相对强度",
-  relative_120d: "120 日相对强度", trend_60d: "60 日趋势", trend_120d: "120 日趋势",
-  amount_20d: "20 日平均成交额（元）", volatility_20d: "20 日收益波动率", volatility_60d: "60 日收益波动率",
-  yang_zhang_20d: "Yang–Zhang 20 日波动率", yang_zhang_60d: "Yang–Zhang 60 日波动率",
-  zero_amount_days_20d: "20 日零成交天数",
-};
 const qualities: Record<string, string> = { AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用" };
 
 function dateOf(job: QuantJob): string {
@@ -99,10 +102,6 @@ function valueOf(value: unknown, percent = false): string {
   return typeof value === "number" && Number.isFinite(value)
     ? new Intl.NumberFormat("zh-CN", percent ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }).format(value)
     : "—";
-}
-
-function factorValue(factor: QuantRecord): string {
-  return valueOf(factor.value, /^(return|relative|trend|volatility|yang_zhang|drawdown)_/.test(String(factor.factor)));
 }
 
 function referenceText(reference: QuantRecord): string {
@@ -179,14 +178,20 @@ async function loadDetail(id: string): Promise<void> {
 
 async function loadCandidates(): Promise<void> {
   const job = detail.value;
-  if (job?.status !== "SUCCEEDED" || job.quality === "UNAVAILABLE" || assessedCount.value === 0) return;
   const version = ++rowsVersion;
-  rowsBusy.value = true;
   rowsError.value = "";
   rows.value = [];
   resetSelection();
+  if (job?.status !== "SUCCEEDED" || job.quality === "UNAVAILABLE" || assessedCount.value === 0) {
+    rowsBusy.value = false;
+    return;
+  }
+  rowsBusy.value = true;
   try {
-    const result = await getQuantRows(job.jobId, { section: "candidates", pageNum: page.value, pageSize: PAGE_SIZE, strategy: strategy.value });
+    const result = await getQuantRows(job.jobId, {
+      section: "candidates", pageNum: page.value, pageSize: PAGE_SIZE, strategy: strategy.value,
+      ...(keyword.value ? { keyword: keyword.value } : {}),
+    });
     if (version !== rowsVersion) return;
     rows.value = result.list;
     total.value = result.total;
@@ -269,9 +274,10 @@ async function loadFactors(): Promise<void> {
 }
 
 function selectRow(row: QuantRecord, event: MouseEvent): void {
+  const keepFundamentals = activePanel.value === "fundamentals";
   if (selectedKey.value !== keyOf(row)) resetSelection();
   selectedKey.value = keyOf(row);
-  activePanel.value = "factors";
+  activePanel.value = keepFundamentals ? "fundamentals" : "factors";
   void loadFactors();
   if (narrow.value) {
     rowTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
@@ -283,10 +289,20 @@ function restoreFocus(): void {
   if (rowTrigger?.isConnected) rowTrigger.focus({ preventScroll: true });
 }
 
-function changeStrategy(): void {
+function reloadFirstPage(): void {
   page.value = 1;
   total.value = 0;
   void loadCandidates();
+}
+
+function searchCandidates(): void {
+  keyword.value = keywordInput.value.trim();
+  reloadFirstPage();
+}
+
+function clearCandidateSearch(): void {
+  keywordInput.value = "";
+  searchCandidates();
 }
 
 function changePage(value: number): void {
@@ -372,10 +388,18 @@ onUnmounted(() => {
       </div>
       <div class="overnight-filter overnight-strategy-filter">
         <label for="quant-strategy-filter">策略周期</label>
-        <el-select size="large" id="quant-strategy-filter" v-model="strategy" aria-label="策略周期" @change="changeStrategy">
+        <el-select size="large" id="quant-strategy-filter" v-model="strategy" aria-label="策略周期" @change="reloadFirstPage">
           <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
         </el-select>
       </div>
+      <form class="overnight-filter overnight-search-filter" role="search" aria-label="隔夜候选证券搜索" @submit.prevent="searchCandidates">
+        <label for="quant-candidate-keyword">证券代码或简称</label>
+        <div class="overnight-search-controls">
+          <el-input id="quant-candidate-keyword" v-model="keywordInput" size="large" :maxlength="100" enterkeyhint="search" />
+          <el-button size="large" native-type="submit">搜索</el-button>
+          <el-button size="large" :disabled="!keywordInput && !keyword" @click="clearCandidateSearch">清空</el-button>
+        </div>
+      </form>
     </div>
     <p v-if="result?.recomputedAfterBackfill === true || typeof result?.signalAt === 'string'" class="overnight-evidence">
       <el-tag v-if="result?.recomputedAfterBackfill === true" size="small" effect="plain">补采后重算</el-tag>
@@ -416,11 +440,15 @@ onUnmounted(() => {
       </ul>
       <div class="overnight-layout">
         <section class="page-panel overnight-card" aria-label="候选列表" :aria-busy="rowsBusy">
-          <h2>隔夜候选</h2>
+          <div class="overnight-candidate-heading">
+            <h2>隔夜候选</h2>
+            <span v-if="keyword && !rowsBusy && !rowsError" role="status">匹配 {{ total }} 条</span>
+          </div>
           <p v-if="rowsError" class="overnight-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="overnight-button" @click="loadCandidates">重试</el-button></p>
           <p v-else-if="rowsBusy" role="status">正在读取候选…</p>
-          <p v-else-if="eligibleCount === undefined" role="status">该批次没有此策略的评估结果</p>
-          <p v-else-if="eligibleCount === 0" role="status">{{ coverageInsufficient ? "覆盖不足，暂无可确认的候选" : assessedCount ? "无合格候选" : "该批次没有此策略的评估结果" }}</p>
+          <p v-else-if="keyword && total === 0" role="status">没有匹配的证券</p>
+          <p v-else-if="!keyword && eligibleCount === undefined" role="status">该批次没有此策略的评估结果</p>
+          <p v-else-if="!keyword && eligibleCount === 0" role="status">{{ coverageInsufficient ? "覆盖不足，暂无可确认的候选" : assessedCount ? "无合格候选" : "该批次没有此策略的评估结果" }}</p>
           <div class="overnight-scroll" role="region" aria-label="候选表格" tabindex="0">
             <table v-if="rows.length">
               <thead><tr><th scope="col">排名</th><th scope="col">证券代码</th><th scope="col">证券名称</th><th scope="col">综合分</th><th scope="col">状态</th></tr></thead>
@@ -453,15 +481,21 @@ onUnmounted(() => {
             <p v-if="selected.eligible !== true && selected.reason" class="overnight-reason">{{ selected.reason }}</p>
             <div role="group" aria-label="标的详情类型" class="overnight-panel-actions">
               <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'factors'" @click="activePanel = 'factors'">因子明细</el-button>
+              <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'fundamentals'" @click="activePanel = 'fundamentals'">基本面</el-button>
               <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'ai'" @click="activePanel = 'ai'">AI 解读</el-button>
             </div>
-            <div v-if="activePanel === 'factors'" class="overnight-scroll">
+            <div v-if="activePanel === 'factors'" class="overnight-scroll" role="region" aria-label="因子明细" tabindex="0">
               <table v-if="factors.length">
-                <thead><tr><th scope="col">因子</th><th scope="col">原始值</th><th scope="col">百分位</th><th scope="col">权重</th></tr></thead>
+                <thead><tr><th scope="col">因子</th><th scope="col">原始值</th><th scope="col">百分位</th><th scope="col">权重</th><th scope="col">评分贡献</th></tr></thead>
                 <tbody>
                   <tr v-for="factor in factors" :key="String(factor.factor)">
-                    <td>{{ labels[String(factor.factor)] ?? factor.factor }}</td><td>{{ factorValue(factor) }}</td>
-                    <td>{{ valueOf(factor.percentile, true) }}</td><td>{{ valueOf(factor.weight, true) }}</td>
+                    <td>{{ quantFactorLabel(factor.factor) }}</td>
+                    <td>
+                      {{ quantFactorMissing(factor) ? "缺失" : formatQuantFactorValue(factor) }}
+                      <span v-if="formatQuantFactorDiagnostics(factor)" class="overnight-factor-figures">{{ formatQuantFactorDiagnostics(factor) }}</span>
+                    </td>
+                    <td>{{ formatQuantFactorPercentile(factor) }}</td>
+                    <td>{{ valueOf(factor.weight, true) }}</td><td>{{ formatQuantFactorContribution(factor) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -469,7 +503,13 @@ onUnmounted(() => {
               <p v-else-if="factorsError" role="alert">因子明细读取失败 <el-button link type="primary" class="overnight-button" @click="loadFactors">重试</el-button></p>
               <p v-else-if="!factors.length">暂无可用因子明细</p>
             </div>
-            <div v-else class="overnight-ai">
+            <QuantFundamentals
+              v-else-if="activePanel === 'fundamentals' && typeof selected.symbol === 'string'"
+              :job-id="detail.jobId" :symbol="selected.symbol" :can-run="canRun"
+              :collection="fundamentalsCollections?.[selected.symbol]" @collect="emit('collectFundamentals', $event)"
+              @view-collection="emit('collectionRecord', $event)"
+            />
+            <div v-else-if="activePanel === 'ai'" class="overnight-ai">
               <p v-if="aiJob" role="status">{{ QUANT_STATUSES[aiJob.status] }}</p>
               <p v-if="aiJob?.error || aiErrors[aiKey]" role="alert">{{ aiJob?.error || aiErrors[aiKey] }}</p>
               <p v-if="aiJob?.result?.summary">{{ aiJob.result.summary }}</p>
@@ -501,9 +541,12 @@ onUnmounted(() => {
 .overnight-filter label { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-batch-filter { width: min(100%, 330px); }
 .overnight-strategy-filter { width: min(100%, 190px); }
+.overnight-search-filter { width: min(100%, 336px); }
+.overnight-search-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+.overnight-search-controls > .el-button { min-height: 44px; margin-inline-start: 0; }
 .overnight-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 10px; margin: 0; }
 .overnight-summary > div, .overnight-card { padding: 14px; min-width: 0; }
-.overnight-summary dt, .overnight-reason { color: var(--color-text-secondary); font-size: 13px; }
+.overnight-summary dt, .overnight-reason, .overnight-factor-figures { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-summary dd { color: var(--color-text); font-size: 21px; font-weight: 650; margin: 3px 0 0; }
 .overnight-evidence { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--color-text-secondary); font-size: 13px; margin: 0; }
 .overnight-warning { color: var(--color-text); background: var(--color-warning-soft, var(--color-surface-subtle)); border-inline-start: 3px solid var(--color-warning, var(--color-border-strong)); margin: 0; padding: 8px 12px; }
@@ -513,6 +556,8 @@ ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-card h2, .overnight-card h3, .overnight-card p { margin: 0; }
 .overnight-card h2 { font-size: 17px; }
 .overnight-card h3 { font-size: 14px; }
+.overnight-candidate-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.overnight-candidate-heading span { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-scroll { overflow-x: auto; }
 .overnight-scroll:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .overnight-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -520,11 +565,11 @@ ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-scroll th { white-space: nowrap; background: var(--color-surface-subtle); }
 .overnight-security-name { min-width: 96px; overflow-wrap: anywhere; }
 .overnight-selected { background: var(--color-primary-soft); }
-.overnight-reason { display: block; overflow-wrap: anywhere; }
+.overnight-reason, .overnight-factor-figures { display: block; overflow-wrap: anywhere; }
 .overnight-button { justify-self: start; min-height: 36px; padding: 3px 7px; }
 .overnight-button[aria-pressed="true"] { font-weight: 650; box-shadow: inset 0 -2px var(--color-primary); }
 .overnight-button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
-.overnight-panel-actions { display: flex; gap: 10px; border-bottom: 1px solid var(--color-border); }
+.overnight-panel-actions { display: flex; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--color-border); }
 .overnight-panel-actions .el-button + .el-button { margin-left: 0; }
 .overnight-ai { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .overnight-ai ul { margin: 0; padding-inline-start: 20px; }

@@ -1,5 +1,5 @@
 import type { PageResponse } from "@/types/api";
-import type { QuantBacktestOptionsQuery, QuantBacktestOption, QuantCoverageAuditPage, QuantCoverageAuditQuery, QuantJob, QuantJobQuery, QuantJobRequest, QuantMinuteArchivePage, QuantMinuteArchiveQuery, QuantRecord, QuantRowsQuery } from "@/types/quant";
+import type { QuantBacktestOptionsQuery, QuantBacktestOption, QuantCoverageAuditPage, QuantCoverageAuditQuery, QuantFundamentalsPreview, QuantFundamentalsResponse, QuantJob, QuantJobQuery, QuantJobRequest, QuantMinuteArchivePage, QuantMinuteArchiveQuery, QuantRecord, QuantRowsQuery } from "@/types/quant";
 import { request } from "@/utils/request";
 
 const jobs = "/system/quant/jobs";
@@ -30,4 +30,12 @@ export function getQuantMinuteArchive(params: QuantMinuteArchiveQuery): Promise<
 
 export function getQuantRows(jobId: string, params: QuantRowsQuery): Promise<PageResponse<QuantRecord>> {
   return request({ method: "GET", url: `${jobs}/${encodeURIComponent(jobId)}/rows`, params, silentError: true });
+}
+
+export function getQuantFundamentals(jobId: string, symbol: string, signal?: AbortSignal): Promise<QuantFundamentalsResponse> {
+  return request({ method: "GET", url: `${jobs}/${encodeURIComponent(jobId)}/fundamentals`, params: { symbol }, signal, silentError: true });
+}
+
+export function getQuantFundamentalsPreview(symbol: string, signal?: AbortSignal): Promise<QuantFundamentalsPreview> {
+  return request({ method: "GET", url: `${jobs}/fundamentals/preview`, params: { symbol }, signal, timeout: 20_000, silentError: true });
 }

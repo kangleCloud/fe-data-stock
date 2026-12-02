@@ -5,6 +5,14 @@ export const QUANT_KINDS: Record<QuantJobKind, string> = {
   COLLECT: "行情采集", RESEARCH: "盘后排名", BACKTEST: "策略回测", AI_ANALYSIS: "DeepSeek 解读",
 };
 
+export function isFundamentalsCollection(job: QuantJob): boolean {
+  return job.kind === "COLLECT" && job.result?.dataType === "FUNDAMENTALS";
+}
+
+export function quantJobLabel(job: QuantJob): string {
+  return isFundamentalsCollection(job) ? "基本面采集" : QUANT_KINDS[job.kind];
+}
+
 export const QUANT_STATUSES: Record<QuantJobStatus, string> = {
   QUEUED: "排队中", RUNNING: "运行中", SUCCEEDED: "已完成", FAILED: "失败",
 };
@@ -20,6 +28,70 @@ export const QUANT_WARMUP_LABEL = "数据正常 · 观察期未满";
 export const QUANT_RESEARCH_COVERAGE_LABELS: Readonly<Partial<Record<string, string>>> = {
   RISK: "风险", WARMUP: QUANT_WARMUP_LABEL, LIMITED: "数据不足", NOT_ELIGIBLE: "不参评", EXEMPT: "免采",
 };
+
+const quantFactorLabels: Readonly<Partial<Record<string, string>>> = {
+  return_5d: "5 日动量", relative_20d: "20 日相对强度", relative_60d: "60 日相对强度",
+  relative_120d: "120 日相对强度", trend_60d: "60 日趋势", trend_120d: "120 日趋势",
+  amount_20d: "20 日平均成交额（元）", volatility_20d: "20 日收益波动率", volatility_60d: "60 日收益波动率",
+  yang_zhang_20d: "Yang–Zhang 20 日波动率", yang_zhang_60d: "Yang–Zhang 60 日波动率",
+  zero_amount_days_20d: "20 日零成交天数", macd_confirmation: "MACD 趋势确认", kdj_confirmation: "KDJ 动量确认",
+  volume_confirmation: "成交量确认", turnover_confirmation: "换手率确认",
+};
+
+const quantFactorDiagnostics: Readonly<Partial<Record<string, readonly [key: string, label: string, unit?: "percent" | "ratio"][]>>> = {
+  macd_confirmation: [["dif", "DIF"], ["dea", "DEA"]],
+  kdj_confirmation: [["k", "K"], ["d", "D"], ["j", "J"]],
+  volume_confirmation: [["volumeRatio", "量比", "ratio"]],
+  turnover_confirmation: [["turnoverRate", "换手率", "percent"], ["turnoverRatio", "换手率比值", "ratio"]],
+};
+
+const quantFactorNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 });
+const quantFactorPercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
+
+export function quantFactorLabel(value: unknown): string {
+  return typeof value === "string" ? quantFactorLabels[value] ?? value : "—";
+}
+
+export function quantFactorMissing(factor: QuantRecord): boolean {
+  return factor.missing === true || (factor.status === "UNAVAILABLE"
+    && typeof factor.factor === "string" && Object.hasOwn(quantFactorDiagnostics, factor.factor));
+}
+
+export function formatQuantFactorValue(factor: QuantRecord): string {
+  if (quantFactorMissing(factor) || typeof factor.value !== "number" || !Number.isFinite(factor.value)) return "—";
+  const percent = typeof factor.factor === "string" && /^(return|relative|trend|volatility|yang_zhang|drawdown)_/.test(factor.factor);
+  return (percent ? quantFactorPercent : quantFactorNumber).format(factor.value);
+}
+
+export function formatQuantFactorPercentile(factor: QuantRecord): string {
+  if (typeof factor.percentile !== "number" || !Number.isFinite(factor.percentile)) return "—";
+  const percentile = quantFactorPercent.format(factor.percentile);
+  return quantFactorMissing(factor) ? `${percentile}（中性）` : percentile;
+}
+
+export function formatQuantFactorContribution(factor: QuantRecord): string {
+  if (typeof factor.contribution === "number" && Number.isFinite(factor.contribution)) {
+    return quantFactorNumber.format(factor.contribution);
+  }
+  if (!quantFactorMissing(factor) && typeof factor.percentile === "number" && typeof factor.weight === "number") {
+    const contribution = factor.percentile * factor.weight;
+    if (Number.isFinite(contribution)) return quantFactorNumber.format(contribution);
+  }
+  return "—";
+}
+
+export function formatQuantFactorDiagnostics(factor: QuantRecord): string {
+  const diagnostics = factor.diagnostics;
+  if (typeof factor.factor !== "string" || !diagnostics || typeof diagnostics !== "object" || Array.isArray(diagnostics)) return "";
+  const fields = quantFactorDiagnostics[factor.factor];
+  if (!fields) return "";
+  return fields.flatMap(([key, label, unit]) => {
+    const value = diagnostics[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) return [];
+    const formatted = (unit === "percent" ? quantFactorPercent : quantFactorNumber).format(value);
+    return [`${label} ${formatted}${unit === "ratio" ? " 倍" : ""}`];
+  }).join(" · ");
+}
 
 export function quantExemptionReason(status: unknown, reason: unknown): string | undefined {
   if ((status !== "EXEMPT" && status !== "NOT_ELIGIBLE") || typeof reason !== "string") return undefined;
@@ -83,6 +155,7 @@ export function validateQuantDraft(draft: QuantDraft): string {
   switch (draft.kind) {
     case "COLLECT": {
       const params = draft.parameters;
+      if (params.dataType === "FUNDAMENTALS") return /^\d{6}$/.test(params.symbol) ? "" : "请输入六位股票代码";
       if (params.dataType !== "DAILY") {
         return !params.symbol || !/^\d{6}$/.test(params.symbol) || !params.tradeDate
           ? "请输入六位股票代码和交易日期"

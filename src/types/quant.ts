@@ -33,7 +33,7 @@ export interface QuantParameters {
     endDate?: string;
     tradeDate?: string;
     period?: QuantMinutePeriod;
-  };
+  } | { dataType: "FUNDAMENTALS"; assetType: "STOCK"; symbol: string };
   RESEARCH: { asOf: string; strategy?: QuantStrategy; assetType?: "STOCK" };
   BACKTEST: {
     assetType: "STOCK";
@@ -82,6 +82,70 @@ export interface QuantRowsQuery extends PageQuery {
   section?: QuantSection;
   strategy?: QuantStrategy;
   symbol?: string;
+  keyword?: string;
+}
+
+export type QuantFundamentalMetricKey = "revenue" | "revenue_yoy" | "net_profit" | "net_profit_yoy" | "roe" | "operating_cash_flow_per_share";
+
+export interface QuantFundamentalMetric {
+  key: QuantFundamentalMetricKey;
+  label: string;
+  value: number;
+  unit: "CNY" | "CNY_PER_SHARE" | "PERCENT";
+}
+
+export interface QuantFundamentalReport {
+  reportPeriod: string;
+  announcedAt: string | null;
+  capturedAt: string;
+  source: "ths";
+  sourceUrl?: string;
+  metrics: QuantFundamentalMetric[];
+}
+
+export type QuantAnnouncementKind = "REPORT" | "FORECAST" | "FLASH" | "CORRECTION" | "AUDIT";
+
+export interface QuantAnnouncement {
+  id: string;
+  title: string;
+  url: string;
+  announcedAt: string;
+  kind: QuantAnnouncementKind;
+  reportPeriod?: string | null;
+}
+
+export interface QuantFundamentalRisk {
+  id: string;
+  label: string;
+  title: string;
+  url: string;
+  announcedAt: string;
+}
+
+export type QuantFundamentalsSourceStatus = "AVAILABLE" | "UNAVAILABLE";
+
+export interface QuantFundamentalsSnapshot {
+  symbol: string;
+  report: QuantFundamentalReport | null;
+  announcementStatus: QuantFundamentalsSourceStatus;
+  announcements: QuantAnnouncement[];
+  risks: QuantFundamentalRisk[];
+}
+
+export interface QuantFundamentalsResponse extends QuantFundamentalsSnapshot {
+  signalAt: string;
+  latestReport?: QuantFundamentalReport | null;
+}
+
+export interface QuantFundamentalsPreview extends QuantFundamentalsSnapshot {
+  checkedAt: string;
+  sourceStatus: { financials: QuantFundamentalsSourceStatus; announcements: QuantFundamentalsSourceStatus };
+}
+
+export interface QuantFundamentalsCollection {
+  pending?: boolean;
+  job?: QuantJob;
+  error?: string;
 }
 
 export interface QuantBacktestOption {

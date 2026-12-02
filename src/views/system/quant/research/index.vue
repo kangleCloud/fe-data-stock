@@ -10,9 +10,9 @@ import QuantJobResult from "@/components/quant/QuantJobResult.vue";
 import QuantMinuteArchive from "@/components/quant/QuantMinuteArchive.vue";
 import QuantOvernight from "@/components/quant/QuantOvernight.vue";
 import { useAuthStore } from "@/stores/auth";
-import type { QuantDraft, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection } from "@/types/quant";
+import type { QuantDraft, QuantFundamentalsCollection, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection } from "@/types/quant";
 import { canAccess } from "@/utils/permission";
-import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
+import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, isFundamentalsCollection, quantJobLabel, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
 
 const auth = useAuthStore();
 const canView = computed(() => canAccess(auth.permissionCodes, "system:quant:view"));
@@ -29,6 +29,9 @@ const homeRevision = ref(0);
 const homeJobId = ref("");
 const homeResearchDate = ref<string>();
 const aiSubmission = ref<{ job: QuantJob; resultJobId: string; symbol?: string }>();
+const fundamentalsCollections = ref<Record<string, QuantFundamentalsCollection>>({});
+const fundamentalsRequestIds = new Map<string, string>();
+const fundamentalsRefreshes = new Set<string>();
 const coverageViews: { key: CoverageView; label: string }[] = [
   { key: "audit", label: "按日对账" }, { key: "minutes", label: "分钟 K 线" },
   { key: "COLLECT", label: "采集覆盖" }, { key: "RESEARCH", label: "研究证据" },
@@ -116,7 +119,7 @@ async function loadList(background = false): Promise<void> {
 
 async function loadRows(): Promise<void> {
   const current = detail.value;
-  if (!canView.value || current?.status !== "SUCCEEDED" || current.kind === "AI_ANALYSIS"
+  if (!canView.value || current?.status !== "SUCCEEDED" || current.kind === "AI_ANALYSIS" || isFundamentalsCollection(current)
     || (current.kind === "RESEARCH" && current.quality === "UNAVAILABLE")) return;
   const version = ++rowsVersion;
   rowsBusy.value = true;
@@ -245,6 +248,41 @@ function openCandidates(): void {
   switchTab("overnight");
 }
 
+function openFundamentalsCollection(job: QuantJob): void {
+  switchTab("tasks");
+  void selectJob(job, true);
+}
+
+async function collectFundamentals(symbol: string): Promise<void> {
+  const current = fundamentalsCollections.value[symbol];
+  if (!canRun.value || current?.pending || active(current?.job)) return;
+  const requestId = fundamentalsRequestIds.get(symbol) ?? quantRequestId();
+  fundamentalsRequestIds.set(symbol, requestId);
+  fundamentalsCollections.value[symbol] = { pending: true };
+  try {
+    const job = await createQuantJob({ kind: "COLLECT", parameters: { dataType: "FUNDAMENTALS", assetType: "STOCK", symbol }, requestId });
+    fundamentalsRequestIds.delete(symbol);
+    fundamentalsCollections.value[symbol] = { job };
+  } catch (cause) {
+    fundamentalsCollections.value[symbol] = { error: message(cause, "基本面采集申请提交失败，请重试") };
+  }
+}
+
+async function refreshFundamentalsCollection(symbol: string, job: QuantJob): Promise<void> {
+  if (fundamentalsRefreshes.has(job.jobId)) return;
+  fundamentalsRefreshes.add(job.jobId);
+  try {
+    const updated = await getQuantJob(job.jobId);
+    if (fundamentalsCollections.value[symbol]?.job?.jobId === job.jobId) fundamentalsCollections.value[symbol] = { job: updated };
+  } catch {
+    if (fundamentalsCollections.value[symbol]?.job?.jobId === job.jobId) {
+      fundamentalsCollections.value[symbol] = { job, error: "入库任务状态暂不可读取" };
+    }
+  } finally {
+    fundamentalsRefreshes.delete(job.jobId);
+  }
+}
+
 function refresh(): void {
   if (workspaceTab.value === "overnight") {
     homeRevision.value += 1;
@@ -345,7 +383,15 @@ watch(canRun, (allowed) => { if (!allowed) formOpen.value = false; });
 let poll: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   poll = setInterval(() => {
-    if (workspaceTab.value === "overnight" || document.hidden || !(active(detail.value) || jobs.value.some(active))) return;
+    if (document.hidden) return;
+    if (workspaceTab.value === "overnight") {
+      if (!canRun.value) return;
+      for (const [symbol, { job }] of Object.entries(fundamentalsCollections.value)) {
+        if (job && active(job)) void refreshFundamentalsCollection(symbol, job);
+      }
+      return;
+    }
+    if (!(active(detail.value) || jobs.value.some(active))) return;
     if (!listPending) void loadList(true);
     if (active(detail.value) && !detailPending) void loadDetail(false, true);
   }, 5000);
@@ -385,6 +431,7 @@ onUnmounted(() => {
     <QuantOvernight
       v-else-if="workspaceTab === 'overnight'" :can-run="canRun" :revision="homeRevision" :job-id="homeJobId"
       :ai-submission="aiSubmission" @selection="keepResearchSelection" @records="switchTab('tasks')"
+      :fundamentals-collections="fundamentalsCollections" @collect-fundamentals="collectFundamentals" @collection-record="openFundamentalsCollection"
       @custom-research="openForm()" @analyze="(id, symbol) => openForm('AI_ANALYSIS', id, symbol)"
     />
     <QuantCoverageAudit v-else-if="coverageReader && coverageView === 'audit'" :can-run="canRun" @tasks="switchTab('tasks')" />
@@ -408,7 +455,7 @@ onUnmounted(() => {
           <li v-for="job in jobs" :key="job.jobId">
             <el-button class="quant-job-link" :aria-current="selectedId === job.jobId ? 'true' : undefined" :title="job.jobId" @click="selectJob(job, true)">
               <span class="quant-job-label">
-                <strong>{{ QUANT_KINDS[job.kind] }}</strong>
+                <strong>{{ quantJobLabel(job) }}</strong>
                 <span v-if="quantResearchDate(job)">研究日 <time :datetime="quantResearchDate(job)">{{ quantResearchDate(job) }}</time></span>
                 <time v-else :datetime="job.createdAt">{{ formatQuantTime(job.createdAt) }}</time>
               </span>
