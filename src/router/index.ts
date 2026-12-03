@@ -3,13 +3,14 @@ import "element-plus/theme-chalk/el-message.css";
 import {
   createRouter,
   createWebHistory,
+  START_LOCATION,
   type RouteRecordRaw,
 } from "vue-router";
 
 import { pinia } from "@/stores";
 import { useAuthStore } from "@/stores/auth";
 import { usePermissionStore } from "@/stores/permission";
-import { AUTH_EXPIRED_EVENT, PERMISSION_DENIED_EVENT } from "@/utils/request";
+import { ApiError, AUTH_EXPIRED_EVENT, PERMISSION_DENIED_EVENT } from "@/utils/request";
 
 const staticRoutes: RouteRecordRaw[] = [
   {
@@ -43,6 +44,13 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 });
 
+const isUnauthorized = (error: unknown): boolean => error instanceof ApiError && error.code === 401;
+const loginRedirect = (path: string) => ({
+  path: "/login",
+  query: path === "/" ? {} : { redirect: path },
+  replace: true,
+});
+
 let rematchPath: string | null = null;
 router.beforeEach(async (to, from) => {
   if (to.path === "/risk/dashboard") {
@@ -64,19 +72,17 @@ router.beforeEach(async (to, from) => {
     try {
       await permissionStore.initialize(router);
       return permissionStore.firstPath;
-    } catch {
-      authStore.clearSession();
-      permissionStore.resetRoutes();
+    } catch (error) {
+      if (!isUnauthorized(error)) {
+        authStore.clearSession();
+        permissionStore.resetRoutes();
+      }
       return true;
     }
   }
 
   if (!authStore.isAuthenticated) {
-    return {
-      path: "/login",
-      query: to.fullPath === "/" ? {} : { redirect: to.fullPath },
-      replace: true,
-    };
+    return loginRedirect(to.fullPath);
   }
 
   if (rematchPath === to.fullPath) { rematchPath = null; return true; }
@@ -87,13 +93,16 @@ router.beforeEach(async (to, from) => {
       if (resolved.name === "NotFound" || resolved.meta.externalUrl || resolved.meta.directory && !resolved.matched.at(-1)?.redirect) return { path: permissionStore.firstPath, replace: true };
       rematchPath = to.fullPath;
       return { path: to.fullPath, replace: true };
-    } catch { return { path: "/403", replace: true }; }
+    } catch (error) {
+      return isUnauthorized(error) ? loginRedirect(to.fullPath) : { path: "/403", replace: true };
+    }
   }
 
   if (!permissionStore.initialized) {
     try {
       await permissionStore.initialize(router);
     } catch (error) {
+      if (isUnauthorized(error)) return loginRedirect(to.fullPath);
       authStore.clearSession();
       permissionStore.resetRoutes();
       ElMessage.error(error instanceof Error ? error.message : "初始化权限失败");
@@ -122,7 +131,9 @@ if (typeof window !== "undefined") {
   const refreshCurrent = (): void => {
     const auth = useAuthStore(pinia); const permission = usePermissionStore(pinia);
     if (eventRefresh || !auth.isAuthenticated || !permission.initialized) return;
-    eventRefresh = permission.refresh(router, true).catch(() => { ElMessage.warning("权限刷新失败，请稍后重试"); }).finally(() => { eventRefresh = null; });
+    eventRefresh = permission.refresh(router, true).catch((error: unknown) => {
+      if (!isUnauthorized(error)) ElMessage.warning("权限刷新失败，请稍后重试");
+    }).finally(() => { eventRefresh = null; });
   };
   window.addEventListener(PERMISSION_DENIED_EVENT, refreshCurrent);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshCurrent(); });
@@ -131,11 +142,9 @@ if (typeof window !== "undefined") {
     const permissionStore = usePermissionStore(pinia);
     authStore.clearSession();
     permissionStore.resetRoutes();
-    if (router.currentRoute.value.path !== "/login" && !router.currentRoute.value.meta.publicAccess) {
-      void router.replace({
-        path: "/login",
-        query: { redirect: router.currentRoute.value.fullPath },
-      });
+    const current = router.currentRoute.value;
+    if (current !== START_LOCATION && current.path !== "/login" && !current.meta.publicAccess) {
+      void router.replace(loginRedirect(current.fullPath));
     }
   });
 }

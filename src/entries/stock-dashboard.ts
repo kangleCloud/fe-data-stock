@@ -1,6 +1,5 @@
-import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
-import App from "@/App.vue";
+import { createStockApp } from "@/createStockApp";
 import { pinia } from "@/stores";
 import { useAuthStore } from "@/stores/auth";
 import { useScreenPermissionStore } from "@/stores/screenPermission";
@@ -26,5 +25,5 @@ window.addEventListener(AUTH_EXPIRED_EVENT, () => {
   useScreenPermissionStore(pinia).reset();
 });
 if (typeof document !== "undefined" && document.getElementById("app")) {
-  createApp(App).use(pinia).use(router).mount("#app");
+  createStockApp().use(pinia).use(router).mount("#app");
 }

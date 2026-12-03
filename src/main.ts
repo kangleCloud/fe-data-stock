@@ -1,13 +1,11 @@
-import { createApp } from "vue";
-
-import App from "@/App.vue";
+import { createStockApp } from "@/createStockApp";
 import { permissionDirective } from "@/directives/permission";
 import router from "@/router";
 import { pinia } from "@/stores";
 import "@/styles/index.css";
 import "@/styles/market.css";
 
-const app = createApp(App);
+const app = createStockApp();
 
 app.use(pinia);
 app.use(router);

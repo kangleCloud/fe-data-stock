@@ -46,7 +46,7 @@ export interface QuantParameters {
     sourceJobId?: string;
     symbols?: string[];
   };
-  AI_ANALYSIS: { resultJobId: string; symbol?: string };
+  AI_ANALYSIS: { resultJobId: string; symbol?: string; strategy?: QuantStrategy };
 }
 
 export type QuantDraft = { [K in QuantJobKind]: { kind: K; parameters: QuantParameters[K] } }[QuantJobKind];
@@ -71,6 +71,27 @@ export interface QuantJob {
   researchDate?: string | null;
   result?: QuantRecord | null;
   error?: string | null;
+}
+
+export interface QuantAiCard {
+  job: QuantJob;
+  error?: string;
+}
+
+export type QuantTradePlanStatus = "CONDITIONAL" | "WAIT" | "INSUFFICIENT";
+
+export interface QuantTradePlan {
+  minDays: number;
+  maxDays: number;
+  status: QuantTradePlanStatus;
+  entry?: { low: number; high: number };
+  entryCondition?: string;
+  exit?: number;
+  exitCondition?: string;
+  invalidation?: number;
+  invalidationCondition?: string;
+  reason?: string;
+  evidenceIds: string[];
 }
 
 export interface QuantJobQuery extends PageQuery {

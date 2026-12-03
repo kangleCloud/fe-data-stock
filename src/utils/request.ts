@@ -2,6 +2,7 @@ import axios, {
   AxiosError,
   type AxiosRequestConfig,
   type AxiosResponse,
+  type InternalAxiosRequestConfig,
 } from "axios";
 import { ElMessage } from "element-plus";
 import "element-plus/theme-chalk/el-message.css";
@@ -64,11 +65,19 @@ export const httpClient = axios.create({
   },
 });
 
-function expireSession(): void {
+let sessionExpired = false;
+
+function expireSession(sentAuthorization: (header: string) => unknown): boolean {
+  const credential = getCredential();
+  if (sessionExpired || (credential && sentAuthorization(credential.tokenName) !== buildAuthorizationValue(credential))) {
+    return false;
+  }
+  sessionExpired = true;
   clearCredential();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
   }
+  return true;
 }
 
 function refreshDenied(code: number | undefined, config?: AxiosRequestConfig): void {
@@ -81,14 +90,21 @@ function showError(message: string): void {
   }
 }
 
-function shouldShowError(config?: AxiosRequestConfig): boolean {
-  return config?.silentError !== true;
+function notifyFailure(message: string, code?: number, config?: InternalAxiosRequestConfig): void {
+  if (code === 401 && !config?.publicAccess) {
+    const expired = expireSession((header) => config?.headers.get(header));
+    if (expired && !config?.silentError) showError(message);
+    return;
+  }
+  refreshDenied(code, config);
+  if (!config?.silentError) showError(message);
 }
 
 httpClient.interceptors.request.use((config) => {
   if (config.publicAccess) return config;
   const credential = getCredential();
   if (credential) {
+    sessionExpired = false;
     config.headers.set(
       credential.tokenName,
       buildAuthorizationValue(credential),
@@ -107,14 +123,8 @@ httpClient.interceptors.response.use(
       return result.content as unknown as AxiosResponse;
     }
 
-    if (result.code === 401 && !response.config.publicAccess) {
-      expireSession();
-    }
-    refreshDenied(result.code, response.config);
     const message = result.msg || "请求失败，请稍后重试";
-    if (shouldShowError(response.config)) {
-      showError(message);
-    }
+    notifyFailure(message, result.code, response.config);
     throw new ApiError(message, result.code);
   },
   (error: AxiosError<CommonResult<unknown>>) => {
@@ -125,13 +135,7 @@ httpClient.interceptors.response.use(
         ? error.config?.timeoutMessage || "请求超时，请检查服务状态"
         : "网络连接异常，请稍后重试");
 
-    if (code === 401 && !error.config?.publicAccess) {
-      expireSession();
-    }
-    refreshDenied(code, error.config);
-    if (shouldShowError(error.config)) {
-      showError(message);
-    }
+    notifyFailure(message, code, error.config);
     throw new ApiError(message, code);
   },
 );
@@ -145,6 +149,7 @@ export async function requestStream(path: string, signal: AbortSignal, publicAcc
   const headers = new Headers({ Accept: "text/event-stream" });
   const credential = publicAccess ? null : getCredential();
   if (credential) {
+    sessionExpired = false;
     headers.set(credential.tokenName, buildAuthorizationValue(credential));
   }
   const base = normalizeBaseUrl(publicAccess ? PUBLIC_API_BASE_URL : String(httpClient.defaults.baseURL || "/admin/api"));
@@ -166,7 +171,7 @@ export async function requestStream(path: string, signal: AbortSignal, publicAcc
       if (typeof body.msg === "string" && body.msg) message = body.msg;
     } catch { /* Error responses may not contain JSON. */ }
     if (code === 401 && !publicAccess) {
-      expireSession();
+      expireSession((header) => headers.get(header));
       throw new StreamResponseError(message, 401, response.status, contentType, "http");
     }
     if (!publicAccess) refreshDenied(code ?? response.status, { publicAccess });

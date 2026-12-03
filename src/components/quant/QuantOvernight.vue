@@ -2,23 +2,24 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
+import QuantAiTradePlan from "@/components/quant/QuantAiTradePlan.vue";
 import QuantFundamentals from "@/components/quant/QuantFundamentals.vue";
-import type { QuantFundamentalsCollection, QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
+import type { QuantAiCard, QuantFundamentalsCollection, QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
 import {
   formatQuantFactorContribution, formatQuantFactorDiagnostics, formatQuantFactorPercentile, formatQuantFactorValue,
   formatQuantSecurityName, formatQuantTime, quantCandidateStatus, quantExemptionReason, quantFactorLabel,
-  quantFactorMissing, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL,
+  quantAiCardKey, quantFactorMissing, quantResearchDate, QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL,
 } from "@/utils/quant";
 
 const props = defineProps<{
   canRun: boolean;
   revision: number;
   jobId?: string;
-  aiSubmission?: { job: QuantJob; resultJobId: string; symbol?: string };
+  aiCards?: Record<string, QuantAiCard>;
   fundamentalsCollections?: Record<string, QuantFundamentalsCollection>;
 }>();
 const emit = defineEmits<{
-  analyze: [jobId: string, symbol: string];
+  analyze: [jobId: string, symbol: string, strategy: QuantStrategy];
   records: [];
   collectFundamentals: [symbol: string];
   collectionRecord: [job: QuantJob];
@@ -53,8 +54,6 @@ const narrow = ref(false);
 const drawer = ref(false);
 const drawerReady = ref(false);
 const detailsEl = ref<HTMLElement>();
-const aiJobs = ref<Record<string, QuantJob>>({});
-const aiErrors = ref<Record<string, string>>({});
 let listVersion = 0;
 let detailVersion = 0;
 let userSelected = false;
@@ -129,8 +128,11 @@ const factors = computed(() => {
   const scoredNames = new Set(scored.map((item) => item.factor));
   return [...scored, ...factorRows.value.filter((item) => keyOf(item) === keyOf(row) && !scoredNames.has(item.factor))];
 });
-const aiKey = computed(() => detail.value && selected.value ? detail.value.jobId + ":" + String(selected.value.symbol) : "");
-const aiJob = computed(() => aiJobs.value[aiKey.value]);
+const aiCard = computed(() => {
+  const symbol = selected.value?.symbol;
+  return detail.value && typeof symbol === "string" ? props.aiCards?.[quantAiCardKey(detail.value.jobId, symbol, strategy.value)] : undefined;
+});
+const aiJob = computed(() => aiCard.value?.job);
 const canAnalyzeRow = computed(() => props.canRun && detail.value?.quality !== "UNAVAILABLE"
   && factors.value.some((factor) => typeof factor.value === "number" && Number.isFinite(factor.value)));
 const reasons = computed(() => strings(detail.value?.result?.reasons));
@@ -316,25 +318,6 @@ function updateNarrow(): void {
   if (!narrow.value) drawer.value = false;
 }
 
-async function refreshAi(key: string, job: QuantJob): Promise<void> {
-  try {
-    const updated = await getQuantJob(job.jobId);
-    if (aiJobs.value[key]?.jobId === job.jobId) {
-      aiJobs.value[key] = updated;
-      delete aiErrors.value[key];
-    }
-  } catch {
-    if (aiJobs.value[key]?.jobId === job.jobId) aiErrors.value[key] = "解读状态暂不可读取，稍后重试";
-  }
-}
-
-watch(() => props.aiSubmission, (value) => {
-  if (!value?.symbol) return;
-  const key = value.resultJobId + ":" + value.symbol;
-  aiJobs.value[key] = value.job;
-  delete aiErrors.value[key];
-  if (inFlight(value.job)) void refreshAi(key, value.job);
-}, { immediate: true });
 watch(() => props.revision, () => void loadHistory());
 watch(() => props.jobId, (id) => {
   if (!id || id === selectedId.value) return;
@@ -359,9 +342,6 @@ onMounted(() => {
     if (inFlight(latest.value) || !latest.value) void loadHistory(true);
     const current = detail.value;
     if (current && inFlight(current) && !detailBusy.value) void loadDetail(current.jobId);
-    for (const [key, job] of Object.entries(aiJobs.value)) {
-      if (inFlight(job)) void refreshAi(key, job);
-    }
   }, 5000);
 });
 onUnmounted(() => {
@@ -510,16 +490,17 @@ onUnmounted(() => {
               @view-collection="emit('collectionRecord', $event)"
             />
             <div v-else-if="activePanel === 'ai'" class="overnight-ai">
-              <p v-if="aiJob" role="status">{{ QUANT_STATUSES[aiJob.status] }}</p>
-              <p v-if="aiJob?.error || aiErrors[aiKey]" role="alert">{{ aiJob?.error || aiErrors[aiKey] }}</p>
+              <p v-if="aiJob" role="status">{{ QUANT_STRATEGIES[strategy] }} · {{ QUANT_STATUSES[aiJob.status] }}</p>
+              <p v-if="aiJob?.error || aiCard?.error" role="alert">{{ aiJob?.error || aiCard?.error }}</p>
               <p v-if="aiJob?.result?.summary">{{ aiJob.result.summary }}</p>
+              <QuantAiTradePlan :value="aiJob?.result?.tradePlan" />
               <template v-if="strings(aiJob?.result?.limitations).length">
                 <h3>证据缺口</h3><ul><li v-for="item in strings(aiJob?.result?.limitations)" :key="item">{{ item }}</li></ul>
               </template>
               <template v-if="objects(aiJob?.result?.references).length">
                 <h3>引用证据</h3><ul><li v-for="(item, index) in objects(aiJob?.result?.references)" :key="index">{{ referenceText(item) }}</li></ul>
               </template>
-              <el-button v-if="canAnalyzeRow && typeof selected.symbol === 'string'" type="primary" :disabled="inFlight(aiJob)" @click="emit('analyze', detail.jobId, selected.symbol)">生成解读</el-button>
+              <el-button v-if="canAnalyzeRow && typeof selected.symbol === 'string'" type="primary" :disabled="inFlight(aiJob)" @click="emit('analyze', detail.jobId, selected.symbol, strategy)">生成解读</el-button>
               <p v-else-if="!aiJob">暂无已加载的解读</p>
             </div>
           </section>

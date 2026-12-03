@@ -306,6 +306,7 @@ async function save() {
           <el-date-picker
             v-model="form.tradeDate"
             type="date"
+            format="YYYY-MM-DD"
             value-format="YYYY-MM-DD"
             @change="applyRecordForDate"
           />

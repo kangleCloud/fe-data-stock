@@ -12,6 +12,7 @@ const props = defineProps<{
   initialResearchDate?: string;
   sourceJobId?: string;
   sourceSymbol?: string;
+  sourceStrategy?: QuantStrategy;
 }>();
 const emit = defineEmits<{ submit: [draft: QuantDraft] }>();
 
@@ -44,6 +45,7 @@ const backtest = reactive({
   sampleOut: { startDate: "", endDate: "" },
 });
 const ai = reactive({ resultJobId: props.sourceJobId ?? "", symbol: props.sourceSymbol ?? "" });
+const aiStrategy = computed(() => ai.symbol.trim() ? props.sourceStrategy : undefined);
 const costs = reactive<Record<keyof QuantCost, string>>({ buyCommission: "", sellCommission: "", sellTax: "", slippage: "", minCommission: "" });
 const costFields: [keyof QuantCost, string][] = [
   ["buyCommission", "买入佣金费率"], ["sellCommission", "卖出佣金费率"], ["sellTax", "卖出税率"], ["slippage", "滑点"], ["minCommission", "最低佣金（元）"],
@@ -248,6 +250,7 @@ function buildDraft(): QuantDraft {
     case "AI_ANALYSIS": return { kind: "AI_ANALYSIS", parameters: {
       resultJobId: ai.resultJobId.trim(),
       ...(ai.symbol.trim() ? { symbol: ai.symbol.trim().toLowerCase() } : {}),
+      ...(aiStrategy.value ? { strategy: aiStrategy.value } : {}),
     } };
   }
 }
@@ -416,6 +419,9 @@ async function submit() {
       <div v-else class="quant-form-grid">
         <label class="quant-field"><span>来源任务 ID</span><el-input v-model.trim="ai.resultJobId" size="large" :disabled="busy" aria-label="来源任务 ID" /></label>
         <label class="quant-field"><span>证券代码（可选）</span><el-input v-model.trim="ai.symbol" size="large" :disabled="busy" aria-label="证券代码（可选）" /></label>
+        <div v-if="sourceStrategy" class="quant-field" role="group" aria-label="解读策略">
+          <span>解读策略</span><p class="quant-form-hint">{{ aiStrategy ? QUANT_STRATEGIES[aiStrategy] : "综合" }}</p>
+        </div>
       </div>
     </fieldset>
     <p v-if="error || serverError" ref="errorText" role="alert" tabindex="-1" class="quant-form-error">{{ error || serverError }}</p>

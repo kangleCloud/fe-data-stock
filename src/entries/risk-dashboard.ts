@@ -1,6 +1,5 @@
-import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
-import App from "@/App.vue";
+import { createStockApp } from "@/createStockApp";
 import { getAuthRouters } from "@/api/auth";
 import { pinia } from "@/stores";
 import { useAuthStore } from "@/stores/auth";
@@ -40,4 +39,4 @@ router.beforeEach(async (to) => {
   }
 });
 window.addEventListener(AUTH_EXPIRED_EVENT, () => { useAuthStore(pinia).clearSession(); login(); });
-createApp(App).use(pinia).use(router).mount("#app");
+createStockApp().use(pinia).use(router).mount("#app");

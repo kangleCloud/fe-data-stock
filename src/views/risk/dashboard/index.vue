@@ -220,8 +220,22 @@ const columns = computed(() => activeTab.value === "interfaces" ? [['method','�
             <details class="access-custom-date">
               <summary :title="`${filters.startDate} 至 ${filters.endDate}`"><Calendar aria-hidden="true" />自定义时间</summary>
               <div class="access-date-range">
-                <label>开始日期<input v-model="filters.startDate" type="date" @input="state.manualRange()"></label>
-                <label>结束日期<input v-model="filters.endDate" type="date" @input="state.manualRange()"></label>
+                <label>
+                  开始日期
+                  <el-date-picker
+                    v-model="filters.startDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD"
+                    size="small" aria-label="开始日期" placeholder="开始日期" value-on-clear=""
+                    :append-to="screenRef" popper-class="access-date-popper" @change="state.manualRange()"
+                  />
+                </label>
+                <label>
+                  结束日期
+                  <el-date-picker
+                    v-model="filters.endDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD"
+                    size="small" aria-label="结束日期" placeholder="结束日期" value-on-clear=""
+                    :append-to="screenRef" popper-class="access-date-popper" @change="state.manualRange()"
+                  />
+                </label>
               </div>
             </details>
           </div>

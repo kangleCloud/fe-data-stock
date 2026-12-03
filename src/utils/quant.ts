@@ -13,6 +13,10 @@ export function quantJobLabel(job: QuantJob): string {
   return isFundamentalsCollection(job) ? "基本面采集" : QUANT_KINDS[job.kind];
 }
 
+export function quantAiCardKey(resultJobId: string, symbol: string, strategy: QuantStrategy): string {
+  return JSON.stringify([resultJobId, symbol, strategy]);
+}
+
 export const QUANT_STATUSES: Record<QuantJobStatus, string> = {
   QUEUED: "排队中", RUNNING: "运行中", SUCCEEDED: "已完成", FAILED: "失败",
 };

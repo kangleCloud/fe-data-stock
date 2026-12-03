@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { DataAnalysis, Plus, Refresh } from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 
@@ -10,9 +9,9 @@ import QuantJobResult from "@/components/quant/QuantJobResult.vue";
 import QuantMinuteArchive from "@/components/quant/QuantMinuteArchive.vue";
 import QuantOvernight from "@/components/quant/QuantOvernight.vue";
 import { useAuthStore } from "@/stores/auth";
-import type { QuantDraft, QuantFundamentalsCollection, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection } from "@/types/quant";
+import type { QuantAiCard, QuantDraft, QuantFundamentalsCollection, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection, QuantStrategy } from "@/types/quant";
 import { canAccess } from "@/utils/permission";
-import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, isFundamentalsCollection, quantJobLabel, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
+import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, isFundamentalsCollection, quantAiCardKey, quantJobLabel, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
 
 const auth = useAuthStore();
 const canView = computed(() => canAccess(auth.permissionCodes, "system:quant:view"));
@@ -28,7 +27,8 @@ const workspaceTab = ref<WorkspaceTab>("overnight");
 const homeRevision = ref(0);
 const homeJobId = ref("");
 const homeResearchDate = ref<string>();
-const aiSubmission = ref<{ job: QuantJob; resultJobId: string; symbol?: string }>();
+const aiCards = ref<Record<string, QuantAiCard>>({});
+const aiRefreshes = new Set<string>();
 const fundamentalsCollections = ref<Record<string, QuantFundamentalsCollection>>({});
 const fundamentalsRequestIds = new Map<string, string>();
 const fundamentalsRefreshes = new Set<string>();
@@ -76,6 +76,7 @@ const formKind = ref<QuantJobKind>("RESEARCH");
 const initialResearchDate = ref<string>();
 const sourceJobId = ref<string>();
 const sourceSymbol = ref<string>();
+const sourceStrategy = ref<QuantStrategy>();
 const submitting = ref(false);
 const submissionError = ref("");
 const replayPendingId = ref("");
@@ -292,7 +293,7 @@ function refresh(): void {
   void loadDetail(true);
 }
 
-function openForm(kind: QuantJobKind = "RESEARCH", resultJobId?: string, symbol?: string): void {
+function openForm(kind: QuantJobKind = "RESEARCH", resultJobId?: string, symbol?: string, strategy?: QuantStrategy): void {
   if (!canRun.value || submitting.value) return;
   submissionError.value = "";
   formKind.value = kind;
@@ -300,7 +301,21 @@ function openForm(kind: QuantJobKind = "RESEARCH", resultJobId?: string, symbol?
   initialResearchDate.value ??= quantResearchDate(submitted.value);
   sourceJobId.value = resultJobId;
   sourceSymbol.value = symbol;
+  sourceStrategy.value = strategy;
   formOpen.value = true;
+}
+
+async function refreshAiCard(key: string, job: QuantJob): Promise<void> {
+  if (aiRefreshes.has(job.jobId)) return;
+  aiRefreshes.add(job.jobId);
+  try {
+    const updated = await getQuantJob(job.jobId);
+    if (aiCards.value[key]?.job.jobId === job.jobId) aiCards.value[key] = { job: updated };
+  } catch {
+    if (aiCards.value[key]?.job.jobId === job.jobId) aiCards.value[key] = { job, error: "解读状态暂不可读取，稍后重试" };
+  } finally {
+    aiRefreshes.delete(job.jobId);
+  }
 }
 
 function keepResearchSelection(job: QuantJob, explicit: boolean): void {
@@ -334,7 +349,12 @@ async function submit(draft: QuantDraft | QuantReplayDraft): Promise<void> {
     retry = undefined;
     submitted.value = result;
     if (draft.kind === "AI_ANALYSIS") {
-      aiSubmission.value = { job: result, resultJobId: draft.parameters.resultJobId, symbol: draft.parameters.symbol };
+      const { resultJobId, symbol, strategy } = draft.parameters;
+      if (symbol && strategy) {
+        const key = quantAiCardKey(resultJobId, symbol, strategy);
+        aiCards.value[key] = { job: result };
+        if (active(result)) void refreshAiCard(key, result);
+      }
     }
     if (draft.kind === "RESEARCH") keepResearchSelection(result, true);
     homeRevision.value += 1;
@@ -385,6 +405,11 @@ onMounted(() => {
   poll = setInterval(() => {
     if (document.hidden) return;
     if (workspaceTab.value === "overnight") {
+      if (canView.value) {
+        for (const [key, { job }] of Object.entries(aiCards.value)) {
+          if (active(job)) void refreshAiCard(key, job);
+        }
+      }
       if (!canRun.value) return;
       for (const [symbol, { job }] of Object.entries(fundamentalsCollections.value)) {
         if (job && active(job)) void refreshFundamentalsCollection(symbol, job);
@@ -430,9 +455,9 @@ onUnmounted(() => {
     <div v-if="!canView" class="quant-no-access page-panel" role="status">当前账号没有量化任务查看权限。</div>
     <QuantOvernight
       v-else-if="workspaceTab === 'overnight'" :can-run="canRun" :revision="homeRevision" :job-id="homeJobId"
-      :ai-submission="aiSubmission" @selection="keepResearchSelection" @records="switchTab('tasks')"
+      :ai-cards="aiCards" @selection="keepResearchSelection" @records="switchTab('tasks')"
       :fundamentals-collections="fundamentalsCollections" @collect-fundamentals="collectFundamentals" @collection-record="openFundamentalsCollection"
-      @custom-research="openForm()" @analyze="(id, symbol) => openForm('AI_ANALYSIS', id, symbol)"
+      @custom-research="openForm()" @analyze="(id, symbol, strategy) => openForm('AI_ANALYSIS', id, symbol, strategy)"
     />
     <QuantCoverageAudit v-else-if="coverageReader && coverageView === 'audit'" :can-run="canRun" @tasks="switchTab('tasks')" />
     <QuantMinuteArchive
@@ -494,9 +519,10 @@ onUnmounted(() => {
       v-if="canRun" v-model="formOpen" destroy-on-close title="新建量化申请"
       size="min(540px, 95vw)" :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting"
     >
-      <el-config-provider :locale="zhCn">
-        <QuantJobForm :busy="submitting" :server-error="submissionError" :initial-kind="formKind" :initial-research-date="initialResearchDate" :source-job-id="sourceJobId" :source-symbol="sourceSymbol" @submit="submit" />
-      </el-config-provider>
+      <QuantJobForm
+        :busy="submitting" :server-error="submissionError" :initial-kind="formKind" :initial-research-date="initialResearchDate"
+        :source-job-id="sourceJobId" :source-symbol="sourceSymbol" :source-strategy="sourceStrategy" @submit="submit"
+      />
     </el-drawer>
   </section>
 </template>

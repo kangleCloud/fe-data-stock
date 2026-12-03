@@ -2,6 +2,7 @@
 import { ChatDotRound, CircleCheck, RefreshRight, Warning } from "@element-plus/icons-vue";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
+import QuantAiTradePlan from "@/components/quant/QuantAiTradePlan.vue";
 import type { QuantJob, QuantRecord, QuantResultValue, QuantSection } from "@/types/quant";
 import {
   formatQuantFactorContribution, formatQuantFactorDiagnostics, formatQuantFactorPercentile, formatQuantFactorValue,
@@ -87,7 +88,7 @@ const summaryFields: Record<QuantJob["kind"], string[]> = {
   COLLECT: ["dataType", "mode", "tradeDate", "requestedStartDate", "requestedEndDate", "source", "sourceFunction", "selectionMethod", "sourceWindowFrom", "sourceWindowTo", "coverageFrom", "coverageTo", "rowCount", "sourceCounts", "amountSupplementCount", "remainingGapCount", "dataVersion"],
   RESEARCH: ["universeCount", "verifiedCount", "riskCount", "warmupCount", "insufficientDataCount", "candidateCount", "eligibleCount", "sourceCounts", "amountSupplementCount", "remainingGapCount", "dataVersion", "factorVersion", "replayedFromJobId"],
   BACKTEST: ["assetType", "group", "strategy", "benchmark", "universeCount", "sourceJobId", "backtestVersion", "dataVersion", "factorVersion", "replayedFromJobId"],
-  AI_ANALYSIS: ["model", "resultJobId"],
+  AI_ANALYSIS: ["model", "resultJobId", "symbol", "strategy"],
 };
 
 const tableFields: Record<QuantSection, string[]> = {
@@ -117,6 +118,7 @@ const summary = computed(() => (isFundamentals.value
   : summaryFields[props.job.kind]).flatMap((key) => {
   const value = key === "financials" || key === "announcements" ? record(result.value?.sourceStatus)?.[key] : result.value?.[key];
   const label = fieldNames[key] ?? key;
+  if (key === "strategy" && !value && props.job.kind === "AI_ANALYSIS" && result.value?.tradePlan) return [{ key, label, value: "综合" }];
   if (key === "sourceCounts") {
     const counts = Object.entries(record(value) ?? {})
       .filter(([, count]) => typeof count === "number")
@@ -348,6 +350,7 @@ const columnWidths: Partial<Record<string, number>> = {
       <div v-if="typeof result.summary === 'string' && result.summary" class="quant-ai-summary">
         <h3>解读摘要</h3><p>{{ result.summary }}</p>
       </div>
+      <QuantAiTradePlan :value="result.tradePlan" />
       <div v-if="limitations.length"><h3>适用限制</h3><ul><li v-for="(limit, index) in limitations" :key="index">{{ limit }}</li></ul></div>
       <div v-if="references.length"><h3>引用证据</h3><ul><li v-for="(reference, index) in references" :key="index">{{ reference }}</li></ul></div>
     </section>
