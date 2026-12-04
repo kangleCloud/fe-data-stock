@@ -81,18 +81,14 @@ export const RISK_ACCESS_EMPTY_STYLE: StyleSpecification = {
   version: 8,
   name: "vita-risk-local-empty",
   sources: {},
-  layers: [
-    {
-      id: "risk-local-background",
-      type: "background" as const,
-      paint: { "background-color": "#031426" },
-    },
-  ],
+  layers: [],
 };
 
+export const RISK_ACCESS_FLOW_GRADIENT = { sourceColor: "#67edff", targetColor: "#ff8e82" } as const;
+
 /** 5-step cyan scale used for verified request counts; neutral for no data. */
-export const RISK_ACCESS_FILL_COLORS = ["#0f6b86", "#1596a8", "#23bec6", "#56e4e0", "#b5fffa"] as const;
-export const RISK_ACCESS_EMPTY_FILL = "#0b3f63";
+export const RISK_ACCESS_FILL_COLORS = ["#0f6b86", "#1596a8", "#23bec6", "#56e4e0", "#ffd166"] as const;
+export const RISK_ACCESS_EMPTY_FILL = "#082e50";
 export const RISK_ACCESS_UNSAFE_FILL = "#113550";
 /** Index 0 is the neutral empty/unsafe step; 1..5 mirror RISK_ACCESS_FILL_COLORS. */
 export const RISK_ACCESS_LEVEL_COLORS = [RISK_ACCESS_EMPTY_FILL, ...RISK_ACCESS_FILL_COLORS] as const;
@@ -117,11 +113,13 @@ function mercatorY(latitude: number): number {
 /**
  * Initial camera for a local GeoJSON asset.
  */
-export function riskAccessCamera(geo: RiskGeo, viewport: RiskAccessViewport = DEFAULT_VIEWPORT): RiskAccessCamera {
-  const bounds = riskMapGeoBounds(geo);
+export function riskAccessCamera(geo: RiskGeo, viewport: RiskAccessViewport = DEFAULT_VIEWPORT, kind?: RiskMapKind): RiskAccessCamera {
+  const features = kind === "world" ? geo.features.filter(feature => feature.properties.code !== "AQ") : geo.features;
+  const fitGeo = features.length ? { ...geo, features } : geo;
+  const bounds = riskMapGeoBounds(fitGeo);
   const width = viewport.width > 0 && Number.isFinite(viewport.width) ? viewport.width : DEFAULT_VIEWPORT.width;
   const height = viewport.height > 0 && Number.isFinite(viewport.height) ? viewport.height : DEFAULT_VIEWPORT.height;
-  const center = riskMapGeoCenter(geo);
+  const center = riskMapGeoCenter(fitGeo);
   const centerY = (mercatorY(bounds.maxLat) + mercatorY(bounds.minLat)) / 2;
   const centerLat = Math.atan(Math.sinh(Math.PI * (1 - 2 * centerY))) * 180 / Math.PI;
   const horizontal = Math.max(0.0001, Math.abs(bounds.maxLng - bounds.minLng) / 360);

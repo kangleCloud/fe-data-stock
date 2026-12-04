@@ -12,6 +12,7 @@ import type { GeoBreakdown } from "@/types/geoDrilldown";
 import { riskCount, riskRegion } from "@/utils/risk";
 import {
   RISK_ACCESS_EMPTY_STYLE,
+  RISK_ACCESS_FLOW_GRADIENT,
   riskAccessCamera,
   riskAccessLevelColor,
   riskAccessDetailFeatures,
@@ -100,7 +101,9 @@ const state = ref<"loading" | "ready" | "fallback" | "unavailable">(fallback.val
 const kind = ref<RiskMapKind>(props.requestedKind ?? "china");
 const worldBackdrop = shallowRef<RiskMapAsset>();
 const chinaOutline = shallowRef<RiskMapAsset>();
-const MAP_PITCH = 38;
+const WORLD_MAP_PITCH = 26;
+const CHINA_MAP_PITCH = 38;
+const mapPitch = () => kind.value === "world" ? WORLD_MAP_PITCH : CHINA_MAP_PITCH;
 const SIDE_DEPTH_AT_FIT = 12;
 const TILT_FIT_ZOOM_OFFSET = 0.08;
 const MIN_ZOOM = -2;
@@ -294,7 +297,7 @@ function buildLayers() {
       radius: 35,
       opacity: 0.87,
       rampColors: {
-        colors: ["#075d8a", "#08b5de", "#38e5a2", "#f6ef57", "#ff7750"],
+        colors: ["#0f6b86", "#1596a8", "#23bec6", "#56e4e0", "#ffd166"],
         positions: [0, 0.35, 0.62, 0.84, 1],
       },
     });
@@ -304,7 +307,7 @@ function buildLayers() {
     .shape("arc")
     .size("width")
     .color("color")
-    .style({ opacity: 0.72, thetaOffset: FLOW_THETA });
+    .style({ opacity: 0.72, thetaOffset: FLOW_THETA, ...RISK_ACCESS_FLOW_GRADIENT });
 
   flowPulseLayer = new packages.LineLayer({ ...layerOptions, blend: "normal", visible: false, enablePicking: false })
     .source(flowData(), flowSource)
@@ -325,8 +328,8 @@ function buildLayers() {
     .source(targetPoint(), { parser: { type: "json", x: "lng", y: "lat" } })
     .shape("circle")
     .size(11)
-    .color("#0de3ff")
-    .style({ opacity: 0.96, stroke: "#c6faff", strokeWidth: 2 });
+    .color("#ffd166")
+    .style({ opacity: 0.96, stroke: "#fff2c3", strokeWidth: 2 });
 
   selectedLayer = new packages.PolygonLayer({ ...layerOptions, blend: "normal" })
     .source(selectedFeature.value, { parser: { type: "geojson" } })
@@ -398,8 +401,15 @@ function zoomFromFit() {
 function syncGeographyLabels() {
   const project = geographyProjector();
   const scale = zoomFromFit();
-  if (!project || scale < 1.22 || !loaded.value) { geographyLabels.value = []; return; }
-  const parents = selectRiskVisibleLabels(geographyCandidates.value, project, { minPixelDistance: 66, limit: 32 });
+  if (!project || !loaded.value) { geographyLabels.value = []; return; }
+  const activeCodes = new Set(heatPoints.value.map(point => point.code));
+  const candidates = geographyCandidates.value
+    .filter(candidate => (candidate.code !== "AQ" || scale >= 1.22) && (scale >= 1.22 || candidate.code === selectedParent.value?.code || activeCodes.has(candidate.code)))
+    .map(candidate => ({ ...candidate, area: candidate.area + (candidate.code === selectedParent.value?.code ? 1e9 : activeCodes.has(candidate.code) ? 1e6 : 0) }));
+  const parents = selectRiskVisibleLabels(candidates, point => {
+    const position = project(point);
+    return position && { ...position, visible: position.visible && !targetLabels.value.some(target => Math.abs(target.x - position.x) < 80 && Math.abs(target.y - position.y) < 32) };
+  }, { minPixelDistance: 66, limit: 32 });
   const cities = kind.value === "china" && scale >= 1.8
     ? visibleCityParents.flatMap(code => (cityAssets.get(code)?.features ?? []).flatMap(({ properties }) =>
       properties.code && properties.nameZh && hasHan(properties.label) ? [{ ...properties, name: properties.code }] : []))
@@ -479,7 +489,7 @@ function syncDepth() {
   if (!scene || !packages || !loaded.value) return;
   const geometry = loaded.value.geo;
   if (depthLayer && geometry === depthGeometry) { depthLayer.show(); return; }
-  const fitZoom = riskAccessCamera(geometry, cameraViewport()).zoom - TILT_FIT_ZOOM_OFFSET;
+  const fitZoom = riskAccessCamera(geometry, cameraViewport(), kind.value).zoom - TILT_FIT_ZOOM_OFFSET;
   // L7 2.29 projects the fixed-height attribute at 4 × 2^(zoom - 21).
   const height = SIDE_DEPTH_AT_FIT * 2 ** (21 - fitZoom) / 4;
   // In MapLibre coordinates L7 applies the raising height twice.
@@ -555,6 +565,7 @@ function syncDataLayers() {
   flowOriginLayer?.setData(flowOrigins.value);
   targetLayer?.setData(targetPoint());
   syncTargetLabels();
+  syncGeographyLabels();
   selectedLayer?.setData(selectedFeature.value);
   detailLayer?.setData(detailFeatureData.value ?? { type: "FeatureCollection", features: [] });
   boundaryGlow?.setData(mapFeatures.value);
@@ -590,7 +601,7 @@ async function createScene() {
     if (disposed || fallback.value) return;
     await nextTick();
     if (!mapHost.value) throw new Error("MAP_HOST_MISSING");
-    const camera = riskAccessCamera(loaded.value.geo, cameraViewport());
+    const camera = riskAccessCamera(loaded.value.geo, cameraViewport(), kind.value);
     packages = module;
     scene = new module.Scene({
       id: mapHost.value,
@@ -603,8 +614,8 @@ async function createScene() {
         renderWorldCopies: false,
         maxZoom: 8,
         bearing: 0,
-        pitch: is3D.value ? MAP_PITCH : 0,
-        maxPitch: MAP_PITCH,
+        pitch: is3D.value ? mapPitch() : 0,
+        maxPitch: CHINA_MAP_PITCH,
         interactive: false,
         attributionControl: false,
         dragPan: false,
@@ -669,7 +680,7 @@ const navigation = useRiskMapNavigation(mapHost, mapOverlay, moveCamera, resetCa
 
 function applyCamera(preserve = false) {
   if (!scene || !loaded.value || !mapHost.value || !mapOverlay.value) return;
-  const camera = riskAccessCamera(loaded.value.geo, cameraViewport());
+  const camera = riskAccessCamera(loaded.value.geo, cameraViewport(), kind.value);
   const host = mapHost.value.getBoundingClientRect();
   const overlay = mapOverlay.value.getBoundingClientRect();
   const padding = {
@@ -684,8 +695,9 @@ function applyCamera(preserve = false) {
   if (!preserve) fitZoom = zoom - (is3D.value ? TILT_FIT_ZOOM_OFFSET : 0);
   if (map?.jumpTo) map.jumpTo(preserve ? { padding } : {
     center: camera.center,
+    bearing: 0,
     zoom: fitZoom,
-    pitch: is3D.value ? MAP_PITCH : 0,
+    pitch: is3D.value ? mapPitch() : 0,
     padding,
   });
   else if (scene.setZoomAndCenter) scene.setZoomAndCenter(zoom, camera.center);
@@ -833,9 +845,9 @@ watch(loaded, asset => { if (asset) emitGeometryCodes(kind.value, riskMapCodes(a
 watch(motionReduced, () => configureFlowAnimation());
 watch(fallback, (enabled) => { if (enabled) emit("update:mode", "2d"); }, { immediate: true });
 watch(() => state.value === "ready" && !fallback.value && !depthFailure.value, (available) => emit("modeAvailable", available), { immediate: true });
-watch(is3D, (enabled) => {
+watch(is3D, () => {
   if (fallback.value) return;
-  mapInstance()?.setPitch(enabled ? MAP_PITCH : 0);
+  applyCamera();
   syncDepth();
   scene?.render?.();
 });
@@ -963,7 +975,7 @@ const accessibleLabel = computed(() => `${kind.value === "china" ? "中国省级
 </template>
 
 <style scoped>
-.risk-access-map { position: relative; width: 100%; height: 100%; min-height: 320px; overflow: clip; background: #031426; }
+.risk-access-map { position: relative; width: 100%; height: 100%; min-height: 320px; overflow: clip; background: transparent; }
 .risk-access-overlay { position: absolute; inset: 0; pointer-events: none; min-width: 0; min-height: 0; }
 .risk-access-overlay :is(button, summary, .risk-access-text, .risk-access-help, .risk-access-fallback-map) { pointer-events: auto; }
 .risk-access-host { position: absolute; inset: 0; touch-action: pan-y; isolation: isolate; }
@@ -994,10 +1006,10 @@ const accessibleLabel = computed(() => `${kind.value === "china" ? "中国省级
 .risk-access-unavailable { position: absolute; z-index: 4; inset: 24% 16%; display: grid; place-content: center; gap: 6px; padding: 20px; border: 1px dashed #1e6c8b; background: #03192cbb; text-align: center; color: #a8c9de; font-size: 12px; }
 .risk-access-unavailable strong { color: #e8f7ff; font-size: 14px; }
 .risk-access-legend { position: absolute; z-index: 4; bottom: 8px; right: 12px; max-width: calc(100% - 24px); display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 6px 10px; border: 1px solid #1c789a80; border-radius: 4px; background: linear-gradient(90deg, #02182ecc, #042f4ccc 42%, #02182ed9); color: #a8c9de; font-size: 11px; backdrop-filter: blur(2px); }
-.risk-access-legend i { display: block; width: 82px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #0b2f49, #1596a8, #56e4e0, #ffd166); }
+.risk-access-legend i { display: block; width: 82px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #082e50, #0f6b86, #1596a8, #23bec6, #56e4e0, #ffd166); }
 .risk-access-legend-server::before, .risk-access-legend-heat::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: middle; border-radius: 2px; background: #ffd166; box-shadow: 0 0 7px #ffd16699; }
 .risk-access-legend-heat::before { background: #39d9ed; }
-.risk-access-legend-server::before { width: 7px; height: 7px; border-radius: 50%; background:#39e7f2; box-shadow:0 0 7px #39e7f299; }
+.risk-access-legend-server::before { width: 7px; height: 7px; border-radius: 50%; background:#ffd166; box-shadow:0 0 7px #ffd16699; }
 .risk-access-help { position: absolute; z-index: 5; right: 12px; bottom: 48px; }
 .risk-access-help :deep(.access-info-button) { background: #02182ecc; border: 1px solid #1b6f8f; border-radius: 3px; }
 .risk-access-help :deep(.access-info-content) { top: auto; right: 0; bottom: 100%; left: auto; }

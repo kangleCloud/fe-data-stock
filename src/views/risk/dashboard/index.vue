@@ -17,7 +17,7 @@ import { useAuthStore } from "@/stores/auth";
 import { riskConfigPermission } from "@/utils/riskServer";
 import { geoObservationSections } from "@/utils/geoObservation";
 import { riskCount, riskPreset, riskRate, riskRegion } from "@/utils/risk";
-import { riskCountPercent, riskCountRatio } from "@/utils/riskBars";
+import { riskBarWidths, riskCountPercent, riskCountRatio } from "@/utils/riskBars";
 import { riskMinuteQps, riskSparkline } from "@/utils/riskDashboardVisual";
 import { riskTime } from "@/utils/riskTime";
 import "@/styles/risk.css";
@@ -99,6 +99,10 @@ const statusRows = computed(() => {
     percent: total > 0n ? riskCountPercent(BigInt(row.requestCount), total) : undefined,
     tone: row.httpStatus >= 400 ? "danger" as const : row.httpStatus < 200 ? "muted" as const : undefined,
   }));
+});
+const interfaceBarWidths = computed(() => {
+  const counts = dashboard.value?.topInterfaces.map(row => row.requestCount) ?? [];
+  return riskBarWidths(counts);
 });
 const requestTypeLabels = { API: "API 接口", PAGE: "页面访问", STATIC: "静态资源", OTHER: "其他" };
 const requestTypeColors = { API: "#27e5fa", PAGE: "#80b5ff", STATIC: "#9878ef", OTHER: "#56839e" };
@@ -249,12 +253,12 @@ const columns = computed(() => activeTab.value === "interfaces" ? [['method','�
           </div>
         </div>
         <div class="access-header-state">
+          <RiskClock @day-change="dayChanged" />
           <span class="access-updated">数据更新时间 {{ riskTime(dashboard?.metadata.dataUpdatedTime) }}</span>
           <button type="button" class="access-service" :class="serviceState.tone" :aria-expanded="secondaryPanel === 'status'" @click="togglePanel('status', $event)"><i aria-hidden="true" />数据质量 {{ serviceState.label }}</button>
           <div class="access-header-actions"><button type="button" class="icon-button" aria-label="刷新" title="刷新" :aria-busy="loading" :disabled="loading || !!validation" @click="refresh"><Refresh aria-hidden="true" /></button><button type="button" class="icon-button" :aria-label="isFullscreen ? '退出整个大屏全屏' : '整个大屏全屏'" :title="isFullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen"><Close v-if="isFullscreen" aria-hidden="true" /><FullScreen v-else aria-hidden="true" /></button></div>
         </div>
       </header>
-      <RiskClock v-show="false" @day-change="dayChanged" />
       <section class="access-kpis" aria-label="核心访问指标">
         <article v-for="card in cards" :key="card.label" class="panel kpi" :class="{ danger: card.danger }" :title="card.description">
           <component :is="card.icon" class="kpi-icon" aria-hidden="true" />
@@ -268,7 +272,7 @@ const columns = computed(() => activeTab.value === "interfaces" ? [['method','�
       <aside class="access-left">
         <section class="panel ranking">
           <h2><List aria-hidden="true" />API 请求 TOP10</h2>
-          <ol v-if="dashboard?.topInterfaces.length" class="interface-ranking" tabindex="0" aria-label="接口请求排行"><li v-for="(row, index) in dashboard.topInterfaces" :key="row.method + row.pathTemplate"><span class="risk-rank">{{ index + 1 }}</span><span class="method-tag" :class="row.method.toLowerCase()">{{ row.method }}</span><span class="interface-path" :title="row.pathTemplate">{{ row.pathTemplate }}</span><strong>{{ riskCount(row.requestCount) }}</strong></li></ol>
+          <ol v-if="dashboard?.topInterfaces.length" class="interface-ranking" tabindex="0" aria-label="接口请求排行"><li v-for="(row, index) in dashboard.topInterfaces" :key="row.method + row.pathTemplate"><span class="risk-rank">{{ index + 1 }}</span><span class="method-tag" :class="row.method.toLowerCase()">{{ row.method }}</span><span class="interface-path" :title="row.pathTemplate">{{ row.pathTemplate }}</span><span v-if="interfaceBarWidths[index] !== null" class="interface-bar risk-bar-track" aria-hidden="true"><i :style="{ width: `${interfaceBarWidths[index]}%` }" /></span><strong>{{ riskCount(row.requestCount) }}</strong></li></ol>
           <p v-else class="access-empty">暂无接口数据</p>
         </section>
         <section class="panel request-type-panel">

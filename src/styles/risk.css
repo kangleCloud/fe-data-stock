@@ -184,13 +184,6 @@
   grid-column:2; grid-row:3; position:relative; min-height:0; min-width:0;
   isolation:isolate; overflow:clip; border-radius:6px;
 }
-.access-map::before {
-  content:""; position:absolute; inset:-10% -6% 0; z-index:-1; pointer-events:none;
-  background:linear-gradient(#29c9fa1f 1px,transparent 1px),linear-gradient(90deg,#29c9fa1f 1px,transparent 1px);
-  background-size:36px 36px; transform:perspective(620px) rotateX(22deg);
-  mask-image:radial-gradient(ellipse,#0008,transparent 72%);
-}
-.access-map::after { content:""; position:absolute; inset:2% 0 0; z-index:-1; pointer-events:none; background:radial-gradient(ellipse,#00baff42,transparent 69%); }
 .access-map .risk-region-map,.access-map .risk-access-map { position:absolute; inset:0; height:100%; }
 .access-map .risk-map-canvas { position:absolute; inset:0; height:100%!important; width:100%; }
 .access-map .risk-map-chart { height:100%!important; }
@@ -207,7 +200,7 @@
   .access-map, .access-map .risk-access-map { display:contents; }
   .access-map .risk-access-host { z-index:0; }
   .access-map .risk-access-overlay { grid-area:3 / 2 / 4 / 3; z-index:1; }
-  .access-screen::after { z-index:1; }
+  .access-screen::after { z-index:0; }
   .access-screen > :is(.access-kpis,.access-left,.access-right,.access-footer) { position:relative; z-index:2; }
   .access-header { z-index:3; }
   .access-screen :is(.access-left,.access-right,.access-kpis) .panel::after {
