@@ -7,7 +7,7 @@ export type QuantStrategy = "short" | "medium" | "long";
 export type QuantDataType = "DAILY" | "MINUTE" | "TRADES";
 export type QuantCollectMode = "FILL_GAPS" | "RECHECK";
 export type QuantMinutePeriod = 1 | 5 | 15 | 30 | 60;
-export type QuantSection = "coverage" | "candidates" | "factors" | "orders" | "trades" | "equity" | "marketData";
+export type QuantSection = "coverage" | "candidates" | "factors" | "orders" | "trades" | "equity" | "marketData" | "evidence";
 
 export interface QuantDates {
   startDate: string;
@@ -20,6 +20,17 @@ export interface QuantCost {
   sellTax: number;
   slippage: number;
   minCommission: number;
+}
+
+export type QuantOvernightDailyCost = Omit<QuantCost, "slippage"> & { slippagePerShare: number };
+
+export interface QuantOvernightDailyParameters {
+  mode: "overnightDaily";
+  assetType: "STOCK";
+  group: "MAIN";
+  strategy: "short";
+  dateRange: QuantDates;
+  costs: QuantOvernightDailyCost;
 }
 
 export interface QuantParameters {
@@ -36,6 +47,7 @@ export interface QuantParameters {
   } | { dataType: "FUNDAMENTALS"; assetType: "STOCK"; symbol: string };
   RESEARCH: { asOf: string; strategy?: QuantStrategy; assetType?: "STOCK" };
   BACKTEST: {
+    mode?: never;
     assetType: "STOCK";
     group: "MAIN";
     strategy: QuantStrategy;
@@ -45,7 +57,7 @@ export interface QuantParameters {
     costs: QuantCost;
     sourceJobId?: string;
     symbols?: string[];
-  };
+  } | QuantOvernightDailyParameters;
   AI_ANALYSIS: { resultJobId: string; symbol?: string; strategy?: QuantStrategy };
 }
 

@@ -11,7 +11,7 @@ import QuantOvernight from "@/components/quant/QuantOvernight.vue";
 import { useAuthStore } from "@/stores/auth";
 import type { QuantAiCard, QuantDraft, QuantFundamentalsCollection, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection, QuantStrategy } from "@/types/quant";
 import { canAccess } from "@/utils/permission";
-import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, isFundamentalsCollection, quantAiCardKey, quantJobLabel, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
+import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, isFundamentalsCollection, isOvernightDailyBacktest, quantAiCardKey, quantJobLabel, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
 
 const auth = useAuthStore();
 const canView = computed(() => canAccess(auth.permissionCodes, "system:quant:view"));
@@ -43,7 +43,6 @@ const scopedKind = computed(() => {
   if (workspaceTab.value === "coverage" && (coverageView.value === "COLLECT" || coverageView.value === "RESEARCH")) return coverageView.value;
   return undefined;
 });
-const phaseMode = computed(() => workspaceTab.value === "backtest");
 const qualityText: Record<string, string> = { AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用" };
 
 const query = reactive<QuantJobQuery>({ pageNum: 1, pageSize: 10 });
@@ -56,6 +55,7 @@ let listPending = false;
 
 const detailPanel = ref<HTMLElement>();
 const detail = ref<QuantJob>();
+const phaseMode = computed(() => workspaceTab.value === "backtest" && !isOvernightDailyBacktest(detail.value));
 const selectedId = ref("");
 const detailBusy = ref(false);
 const detailError = ref("");
@@ -87,6 +87,13 @@ let retry: { signature: string; requestId: string } | undefined;
 const defaultSection: Record<QuantJobKind, QuantSection> = {
   COLLECT: "coverage", RESEARCH: "candidates", BACKTEST: "equity", AI_ANALYSIS: "coverage",
 };
+
+function sectionFor(job: QuantJob): QuantSection {
+  if (workspaceTab.value === "coverage") return "coverage";
+  if (!isOvernightDailyBacktest(job)) return defaultSection[job.kind];
+  const metrics = job.result?.metrics;
+  return metrics && typeof metrics === "object" && !Array.isArray(metrics) && metrics.tradeCount === 0 ? "coverage" : "trades";
+}
 
 function message(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
@@ -165,6 +172,7 @@ async function loadDetail(loadInitialRows = false, background = false): Promise<
     const result = await getQuantJob(jobId);
     if (version !== detailVersion) return;
     detail.value = result;
+    if (isOvernightDailyBacktest(result) && section.value === "equity") section.value = sectionFor(result);
     if (result.status === "SUCCEEDED" && (loadInitialRows || !previouslyComplete)) void loadRows();
   } catch (cause) {
     if (version === detailVersion) detailError.value = message(cause, "量化任务详情加载失败");
@@ -180,7 +188,7 @@ async function selectJob(job: QuantJob, focus = false): Promise<void> {
   if (!canView.value) return;
   selectedId.value = job.jobId;
   detail.value = job;
-  section.value = workspaceTab.value === "coverage" ? "coverage" : defaultSection[job.kind];
+  section.value = sectionFor(job);
   rowPage.value = 1;
   resetRows();
   void loadDetail(true);
@@ -325,7 +333,8 @@ function keepResearchSelection(job: QuantJob, explicit: boolean): void {
 
 function replay(): void {
   const job = detail.value;
-  if (!job || job.status !== "SUCCEEDED" || !(job.kind === "RESEARCH" || job.kind === "BACKTEST") || job.result?.replayable !== true) return;
+  if (!job || job.status !== "SUCCEEDED" || !(job.kind === "RESEARCH" || job.kind === "BACKTEST")
+    || isOvernightDailyBacktest(job) || job.result?.replayable !== true) return;
   void submit({ kind: job.kind, parameters: { replayJobId: job.jobId } });
 }
 

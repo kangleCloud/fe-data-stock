@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
 
 import { getQuantBacktestOptions, getQuantJobs } from "@/api/quant";
-import type { QuantBacktestOption, QuantCollectMode, QuantCost, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantJob, QuantJobKind, QuantMinutePeriod, QuantStrategy } from "@/types/quant";
+import type { QuantBacktestOption, QuantCollectMode, QuantCost, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantJob, QuantJobKind, QuantMinutePeriod, QuantOvernightDailyCost, QuantStrategy } from "@/types/quant";
 import { latestResearchDate, QUANT_KINDS, QUANT_MINUTE_PERIODS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
 
 const props = defineProps<{
@@ -36,6 +36,7 @@ function isAfterLastClosedDay(day: Date): boolean {
 
 const research = reactive({ asOf: props.initialResearchDate ?? lastClosedDate, strategy: "" as QuantStrategy | "" });
 const backtest = reactive({
+  mode: "formal" as "formal" | "overnightDaily",
   strategy: "short" as QuantStrategy,
   source: "job" as "job" | "symbols",
   sourceJobId: "",
@@ -44,12 +45,22 @@ const backtest = reactive({
   validation: { startDate: "", endDate: "" },
   sampleOut: { startDate: "", endDate: "" },
 });
+const overnightRange = reactive<QuantDates>({ startDate: "", endDate: "" });
+const overnightMode = computed(() => backtest.mode === "overnightDaily");
 const ai = reactive({ resultJobId: props.sourceJobId ?? "", symbol: props.sourceSymbol ?? "" });
 const aiStrategy = computed(() => ai.symbol.trim() ? props.sourceStrategy : undefined);
-const costs = reactive<Record<keyof QuantCost, string>>({ buyCommission: "", sellCommission: "", sellTax: "", slippage: "", minCommission: "" });
-const costFields: [keyof QuantCost, string][] = [
-  ["buyCommission", "买入佣金费率"], ["sellCommission", "卖出佣金费率"], ["sellTax", "卖出税率"], ["slippage", "滑点"], ["minCommission", "最低佣金（元）"],
-];
+type CostKey = keyof (QuantCost & QuantOvernightDailyCost);
+const costs = reactive<Record<CostKey, string>>({
+  buyCommission: "", sellCommission: "", sellTax: "", slippage: "", slippagePerShare: "", minCommission: "",
+});
+const overnightCosts = reactive<Record<CostKey, string>>({
+  buyCommission: "0.0001", sellCommission: "0.0001", sellTax: "0.0005", slippage: "", slippagePerShare: "0.01", minCommission: "0",
+});
+const visibleCosts = computed(() => overnightMode.value ? overnightCosts : costs);
+const costFields = computed<[CostKey, string][]>(() => [
+  ["buyCommission", "买入佣金费率"], ["sellCommission", "卖出佣金费率"], ["sellTax", "卖出税率"],
+  overnightMode.value ? ["slippagePerShare", "滑点（元/股）"] : ["slippage", "滑点"], ["minCommission", "最低佣金（元）"],
+]);
 const ranges: ["sampleIn" | "validation" | "sampleOut", string][] = [
   ["sampleIn", "样本内"], ["validation", "验证"], ["sampleOut", "样本外"],
 ];
@@ -180,19 +191,19 @@ watch(() => [props.initialKind, props.sourceJobId, props.sourceSymbol] as const,
   error.value = "";
   ai.symbol = sourceSymbol ?? "";
 });
-watch(kind, () => { error.value = ""; });
-watch(() => [kind.value, backtest.source, backtest.sampleIn.startDate] as const, ([currentKind, source]) => {
+watch(() => [kind.value, backtest.mode], () => { error.value = ""; });
+watch(() => [kind.value, backtest.mode, backtest.source, backtest.sampleIn.startDate] as const, ([currentKind, mode, source]) => {
   clearResearchJobs();
-  if (currentKind === "BACKTEST" && source === "job") void loadResearchJobs();
+  if (currentKind === "BACKTEST" && mode === "formal" && source === "job") void loadResearchJobs();
 }, { immediate: true });
 watch(() => backtest.sampleIn.startDate, () => { backtest.sourceJobId = ""; });
 watch(() => [backtest.sampleIn.startDate, backtest.sampleOut.endDate] as const, () => {
   backtest.symbols = [];
 });
-watch(() => [kind.value, backtest.source, backtest.sampleIn.startDate, backtest.sampleOut.endDate, symbolKeyword.value] as const,
-  ([currentKind, source]) => {
+watch(() => [kind.value, backtest.mode, backtest.source, backtest.sampleIn.startDate, backtest.sampleOut.endDate, symbolKeyword.value] as const,
+  ([currentKind, mode, source]) => {
     clearSymbolOptions();
-    if (currentKind === "BACKTEST" && source === "symbols") void loadSymbols();
+    if (currentKind === "BACKTEST" && mode === "formal" && source === "symbols") void loadSymbols();
   });
 onUnmounted(() => {
   ++researchVersion;
@@ -205,6 +216,13 @@ function rangeOf(range: QuantDates): QuantDates {
 
 function readCost(input: string): number {
   return input.trim() ? Number(input) : Number.NaN;
+}
+
+function readBaseCosts(state: Record<CostKey, string>): Omit<QuantCost, "slippage"> {
+  return {
+    buyCommission: readCost(state.buyCommission), sellCommission: readCost(state.sellCommission),
+    sellTax: readCost(state.sellTax), minCommission: readCost(state.minCommission),
+  };
 }
 
 function collectDraft(): QuantDraft {
@@ -233,20 +251,23 @@ function buildDraft(): QuantDraft {
       ...(research.strategy ? { strategy: research.strategy } : {}),
       assetType: "STOCK",
     } };
-    case "BACKTEST": return { kind: "BACKTEST", parameters: {
-      assetType: "STOCK",
-      group: "MAIN",
-      strategy: backtest.strategy,
-      sampleIn: rangeOf(backtest.sampleIn),
-      validation: rangeOf(backtest.validation),
-      sampleOut: rangeOf(backtest.sampleOut),
-      costs: {
-        buyCommission: readCost(costs.buyCommission), sellCommission: readCost(costs.sellCommission),
-        sellTax: readCost(costs.sellTax), slippage: readCost(costs.slippage), minCommission: readCost(costs.minCommission),
-      },
-      ...(backtest.source === "job" && backtest.sourceJobId ? { sourceJobId: backtest.sourceJobId } : {}),
-      ...(backtest.source === "symbols" && backtest.symbols.length ? { symbols: [...backtest.symbols] } : {}),
-    } };
+    case "BACKTEST":
+      if (overnightMode.value) return { kind: "BACKTEST", parameters: {
+        mode: "overnightDaily", assetType: "STOCK", group: "MAIN", strategy: "short",
+        dateRange: rangeOf(overnightRange),
+        costs: { ...readBaseCosts(overnightCosts), slippagePerShare: readCost(overnightCosts.slippagePerShare) },
+      } };
+      return { kind: "BACKTEST", parameters: {
+        assetType: "STOCK",
+        group: "MAIN",
+        strategy: backtest.strategy,
+        sampleIn: rangeOf(backtest.sampleIn),
+        validation: rangeOf(backtest.validation),
+        sampleOut: rangeOf(backtest.sampleOut),
+        costs: { ...readBaseCosts(costs), slippage: readCost(costs.slippage) },
+        ...(backtest.source === "job" && backtest.sourceJobId ? { sourceJobId: backtest.sourceJobId } : {}),
+        ...(backtest.source === "symbols" && backtest.symbols.length ? { symbols: [...backtest.symbols] } : {}),
+      } };
     case "AI_ANALYSIS": return { kind: "AI_ANALYSIS", parameters: {
       resultJobId: ai.resultJobId.trim(),
       ...(ai.symbol.trim() ? { symbol: ai.symbol.trim().toLowerCase() } : {}),
@@ -341,31 +362,48 @@ async function submit() {
       </div>
 
       <template v-else-if="kind === 'BACKTEST'">
-        <div class="quant-form-grid">
-          <div class="quant-field">
-            <label for="quant-job-strategy">策略</label>
-            <el-select size="large" id="quant-job-strategy" v-model="backtest.strategy" :disabled="busy" aria-label="策略">
-              <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
-            </el-select>
-          </div>
-        </div>
-        <fieldset v-for="[key, label] in ranges" :key="key" class="quant-form-group">
-          <legend>{{ label }}</legend>
+        <fieldset class="quant-form-group">
+          <legend>回测模式</legend>
+          <el-radio-group v-model="backtest.mode" size="large" :disabled="busy" aria-label="回测模式">
+            <el-radio-button value="formal">三段式回测</el-radio-button>
+            <el-radio-button value="overnightDaily">单区间日线模拟</el-radio-button>
+          </el-radio-group>
+        </fieldset>
+        <fieldset v-if="overnightMode" class="quant-form-group">
+          <legend>回测区间</legend>
+          <p class="quant-form-hint">短期 · 1–5 日，使用区间内已归档的全部短期入选候选。T+1 回踩确认买入，T+2 卖出。成交价由日线模拟。</p>
           <div class="quant-form-grid">
-            <label class="quant-field"><span>开始日期</span><el-date-picker :id="`quant-${key}-start-date`" v-model="backtest[key].startDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" aria-label="开始日期" value-on-clear="" /></label>
-            <label class="quant-field"><span>结束日期</span><el-date-picker :id="`quant-${key}-end-date`" v-model="backtest[key].endDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" aria-label="结束日期" value-on-clear="" /></label>
+            <label class="quant-field"><span>开始日期</span><el-date-picker id="quant-overnight-start-date" v-model="overnightRange.startDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" :disabled-date="isAfterLastClosedDay" aria-label="回测开始日期" value-on-clear="" /></label>
+            <label class="quant-field"><span>结束日期</span><el-date-picker id="quant-overnight-end-date" v-model="overnightRange.endDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" :disabled-date="isAfterLastClosedDay" aria-label="回测结束日期" value-on-clear="" /></label>
           </div>
         </fieldset>
+        <template v-else>
+          <div class="quant-form-grid">
+            <div class="quant-field">
+              <label for="quant-job-strategy">策略</label>
+              <el-select size="large" id="quant-job-strategy" v-model="backtest.strategy" :disabled="busy" aria-label="策略">
+                <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
+              </el-select>
+            </div>
+          </div>
+          <fieldset v-for="[key, label] in ranges" :key="key" class="quant-form-group">
+            <legend>{{ label }}</legend>
+            <div class="quant-form-grid">
+              <label class="quant-field"><span>开始日期</span><el-date-picker :id="`quant-${key}-start-date`" v-model="backtest[key].startDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" aria-label="开始日期" value-on-clear="" /></label>
+              <label class="quant-field"><span>结束日期</span><el-date-picker :id="`quant-${key}-end-date`" v-model="backtest[key].endDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" aria-label="结束日期" value-on-clear="" /></label>
+            </div>
+          </fieldset>
+        </template>
         <fieldset class="quant-form-group">
           <legend>交易成本</legend>
-          <p class="quant-form-hint">按小数填写费率，例如 0.001 表示 0.1%。</p>
+          <p class="quant-form-hint">{{ overnightMode ? "默认万一免五。费率 0.0001 表示 0.01%，滑点按每股金额填写。" : "按小数填写费率，例如 0.001 表示 0.1%。" }}</p>
           <div class="quant-form-grid">
             <label v-for="[key, label] in costFields" :key="key" class="quant-field">
-              <span>{{ label }}</span><el-input v-model.trim="costs[key]" size="large" inputmode="decimal" :disabled="busy" :aria-label="label" />
+              <span>{{ label }}</span><el-input v-model.trim="visibleCosts[key]" size="large" inputmode="decimal" :disabled="busy" :aria-label="label" />
             </label>
           </div>
         </fieldset>
-        <fieldset class="quant-form-group">
+        <fieldset v-if="!overnightMode" class="quant-form-group">
           <legend>回测来源</legend>
           <el-radio-group v-model="backtest.source" class="quant-source-toggle" :disabled="busy" aria-label="回测来源">
             <el-radio-button value="job">研究任务</el-radio-button>

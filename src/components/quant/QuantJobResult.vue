@@ -6,7 +6,7 @@ import QuantAiTradePlan from "@/components/quant/QuantAiTradePlan.vue";
 import type { QuantJob, QuantRecord, QuantResultValue, QuantSection } from "@/types/quant";
 import {
   formatQuantFactorContribution, formatQuantFactorDiagnostics, formatQuantFactorPercentile, formatQuantFactorValue,
-  formatQuantSecurityName, formatQuantSource, formatQuantTime, isFundamentalsCollection, QUANT_RESEARCH_COVERAGE_LABELS,
+  formatQuantSecurityName, formatQuantSource, formatQuantTime, isFundamentalsCollection, isOvernightDailyBacktest, QUANT_RESEARCH_COVERAGE_LABELS,
   QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL, quantCandidateStatus, quantExemptionReason,
   quantFactorLabel, quantFactorMissing, quantJobLabel, quantResearchDate,
 } from "@/utils/quant";
@@ -43,12 +43,16 @@ const jobSections: Record<QuantJob["kind"], ReadonlyArray<{ key: QuantSection; l
   BACKTEST: [{ key: "equity", label: "净值记录" }, { key: "trades", label: "交易明细" }, { key: "orders", label: "委托与未成交" }],
   AI_ANALYSIS: [],
 };
+const overnightSections = [
+  { key: "trades", label: "模拟交易" }, { key: "coverage", label: "信号覆盖" }, { key: "evidence", label: "行情证据" },
+] as const;
 const phaseNames: Record<string, string> = { sampleIn: "样本内", validation: "验证", sampleOut: "样本外" };
 const statusNames: Record<string, string> = {
   AVAILABLE: "可用", COMPLETE: "完整", LIMITED: "受限", UNAVAILABLE: "不可用", INVALID: "无效",
   FILLED: "已成交", UNFILLED: "未成交", BUY: "买入", SELL: "卖出",
   STOCK: "股票", INDEX: "基准指数", DAILY: "日线", MINUTE: "分钟 K 线", TRADES: "新浪大单成交明细", FUNDAMENTALS: "基本面",
   REQUESTED_DATE: "按交易日", LATEST_WINDOW: "最近窗口",
+  READY: "排名可用", NO_SIGNAL: "无可用排名", LATE_SIGNAL: "排名晚到", INCOMPLETE_WINDOW: "交易窗口未满",
   ...phaseNames, ...QUANT_STRATEGIES,
 };
 const metricNames: Record<string, string> = {
@@ -56,10 +60,12 @@ const metricNames: Record<string, string> = {
   maxDrawdown: "最大回撤", recoveryDays: "恢复天数", turnover: "换手", annualizedVolatility: "年化波动率",
   sharpe: "夏普比率", fees: "交易费用", trades: "交易次数",
   unfilledOrders: "未成交笔数", profitLossRatio: "盈亏比",
+  tradeCount: "模拟成交笔数", winRate: "胜率", averageNetReturn: "平均单笔净收益", maxTradeLoss: "最大单笔亏损",
 };
 const percentFields = new Set([
   "totalReturn", "annualizedReturn", "benchmarkReturn", "excessReturn", "maxDrawdown", "turnover", "annualizedVolatility",
-  "returnRate", "drawdown", "percentile", "weight",
+  "returnRate", "drawdown", "percentile", "weight", "winRate", "averageNetReturn", "maxTradeLoss", "netReturn",
+  "buyCommission", "sellCommission", "sellTax",
 ]);
 
 const fieldNames: Record<string, string> = {
@@ -82,6 +88,19 @@ const fieldNames: Record<string, string> = {
   benchmarkClose: "基准收盘", cash: "现金", paused: "暂停买入", open: "开盘", high: "最高", low: "最低",
   close: "收盘", volume: "成交量", amount: "成交额", turnover: "换手率", model: "模型", resultJobId: "来源任务", sourceJobId: "来源研究批次", provider: "服务商",
   key: "证据", id: "编号", replayedFromJobId: "原任务", backtestVersion: "回测引擎版本",
+  signalDate: "信号日", sourceSignalAt: "证据截止", sourceFinishedAt: "排名完成",
+  sourceReasons: "原排名限制", rankingStatus: "排名状态",
+  fillBuyPrice: "模拟成交买价", fillSellPrice: "模拟成交卖价", netReturn: "净收益率",
+  commission: "佣金（元）", exitReason: "卖出原因", revisionIds: "行情版本编号",
+  signalCount: "可用信号日数", lateSignalCount: "排名晚到日数", incompleteSignalCount: "未满交易窗口日数",
+  noEntryCount: "未触发买入", unfilledExitCount: "卖出未成交", lateCandidateCount: "晚到入选记录",
+  evaluatedCandidateCount: "已评估入选记录", sourceCandidateCount: "原排名入选记录",
+  tradeCount: "模拟成交笔数",
+};
+
+const overnightLabels: Record<string, string> = {
+  startDate: "回测开始", endDate: "回测结束", candidateCount: "入选记录数",
+  insufficientDataCount: "行情不足", buyPrice: "触发买价", sellPrice: "触发卖价", sellTax: "印花税（元）",
 };
 
 const summaryFields: Record<QuantJob["kind"], string[]> = {
@@ -99,7 +118,17 @@ const tableFields: Record<QuantSection, string[]> = {
   trades: ["phase", "symbol", "securityName", "buyDate", "sellDate", "buyPrice", "sellPrice", "shares", "pnl", "returnRate"],
   equity: ["phase", "date", "value", "benchmarkClose", "cash", "drawdown", "paused"],
   marketData: ["symbol", "securityName", "assetType", "time", "open", "high", "low", "close", "price", "volume", "amount", "turnover", "direction", "source", "sourceFunction", "amountSource", "amountSourceVolume", "amountVolumeDifference", "amountObservedAt"],
+  evidence: ["revisionIds"],
 };
+const overnightTableFields: Partial<Record<QuantSection, string[]>> = {
+  coverage: ["signalDate", "buyDate", "sellDate", "status", "candidateCount", "tradeCount", "noEntryCount",
+    "insufficientDataCount", "unfilledExitCount", "reason", "sourceCandidateCount", "sourceReasons", "sourceSignalAt", "sourceFinishedAt", "sourceJobId"],
+  trades: ["symbol", "securityName", "signalDate", "rank", "buyDate", "sellDate", "buyPrice", "sellPrice",
+    "fillBuyPrice", "fillSellPrice", "netReturn", "commission", "sellTax", "exitReason", "sourceJobId"],
+};
+const overnightSummaryFields = ["strategy", "startDate", "endDate", "signalCount", "candidateCount", "evaluatedCandidateCount",
+  "lateSignalCount", "lateCandidateCount", "incompleteSignalCount"];
+const overnightMetrics = ["tradeCount", "winRate", "averageNetReturn", "maxTradeLoss"];
 
 const selectedPhase = ref("sampleOut");
 const localPage = ref(1);
@@ -107,17 +136,19 @@ watch(() => props.job.jobId, () => { selectedPhase.value = "sampleOut"; localPag
 watch(() => props.section, () => { localPage.value = 1; });
 const result = computed(() => props.job.result);
 const isFundamentals = computed(() => isFundamentalsCollection(props.job));
+const isOvernightDaily = computed(() => isOvernightDailyBacktest(props.job));
 const isBigTrades = computed(() => props.job.kind === "COLLECT" && result.value?.dataType === "TRADES");
 const sections = computed(() => {
   if (isFundamentals.value) return [];
+  if (isOvernightDaily.value) return overnightSections;
   if (isBigTrades.value) return [{ key: "coverage", label: "数据覆盖" }, { key: "marketData", label: "大单成交明细" }] as const;
   return jobSections[props.job.kind];
 });
 const summary = computed(() => (isFundamentals.value
   ? ["dataType", "symbol", "checkedAt", "financials", "reportCount", "announcements", "announcementCount"]
-  : summaryFields[props.job.kind]).flatMap((key) => {
+  : isOvernightDaily.value ? overnightSummaryFields : summaryFields[props.job.kind]).flatMap((key) => {
   const value = key === "financials" || key === "announcements" ? record(result.value?.sourceStatus)?.[key] : result.value?.[key];
-  const label = fieldNames[key] ?? key;
+  const label = columnLabel(key);
   if (key === "strategy" && !value && props.job.kind === "AI_ANALYSIS" && result.value?.tradePlan) return [{ key, label, value: "综合" }];
   if (key === "sourceCounts") {
     const counts = Object.entries(record(value) ?? {})
@@ -129,6 +160,14 @@ const summary = computed(() => (isFundamentals.value
   }
   return value === undefined || value === null ? [] : [{ key, label, value: formatValue(value, key) }];
 }));
+const dailyMetrics = computed(() => {
+  const metrics = record(result.value?.metrics);
+  return !isOvernightDaily.value || !metrics ? [] : overnightMetrics.map((field) => ({
+    field, label: metricNames[field], value: formatValue(metrics[field], field),
+  }));
+});
+const dailyCosts = computed(() => isOvernightDaily.value ? record(result.value?.costs) : undefined);
+const dailyReferenceQuantity = computed(() => record(result.value?.metrics)?.referenceQuantity);
 const reasons = computed(() => readStrings(result.value?.reasons));
 const researchDate = computed(() => quantResearchDate(props.job));
 const unavailable = computed(() => props.job.status === "SUCCEEDED" && props.job.quality === "UNAVAILABLE");
@@ -185,7 +224,7 @@ const curve = computed(() => {
   };
 });
 const columns = computed(() => {
-  const configured = tableFields[props.section];
+  const configured = (isOvernightDaily.value ? overnightTableFields[props.section] : undefined) ?? tableFields[props.section];
   const hasCandidateStatus = props.section === "candidates" && displayedRows.value.some((row) => typeof row.coverageStatus === "string");
   return configured.filter((key) => {
     if ((props.phaseMode && key === "phase") || (hasCandidateStatus && key === "eligible")) return false;
@@ -200,12 +239,13 @@ const columns = computed(() => {
   });
 });
 const eligibleForAi = computed(() => {
-  if (!props.canRun || props.job.status !== "SUCCEEDED" || unavailable.value || !result.value?.dataVersion) return false;
+  if (isOvernightDaily.value || !props.canRun || props.job.status !== "SUCCEEDED" || unavailable.value || !result.value?.dataVersion) return false;
   if (props.job.kind === "RESEARCH") return Number(result.value.candidateCount) > 0;
   if (props.job.kind === "COLLECT") return Number(result.value.rowCount) > 0;
   return props.job.kind === "BACKTEST";
 });
-const replayKind = computed(() => props.job.status === "SUCCEEDED" && (props.job.kind === "RESEARCH" || props.job.kind === "BACKTEST"));
+const replayKind = computed(() => !isOvernightDaily.value && props.job.status === "SUCCEEDED"
+  && (props.job.kind === "RESEARCH" || props.job.kind === "BACKTEST"));
 const replayAvailable = computed(() => props.canRun && replayKind.value && result.value?.replayable === true);
 const replayExpired = computed(() => replayKind.value && result.value?.replayable === false);
 
@@ -245,7 +285,7 @@ function formatValue(value: QuantResultValue | undefined, field = ""): string {
     }).format(value);
   }
   if (typeof value !== "string") return "—";
-  if (field === "signalAt" || field === "amountObservedAt" || field === "checkedAt") return formatQuantTime(value);
+  if (["signalAt", "amountObservedAt", "checkedAt", "sourceSignalAt", "sourceFinishedAt"].includes(field)) return formatQuantTime(value);
   if (["coverageFrom", "coverageTo", "sourceWindowFrom", "sourceWindowTo"].includes(field)) return value.replace("T", " ");
   if (field === "source" || field === "amountSource") return formatQuantSource(value);
   if (field === "factor") return quantFactorLabel(value);
@@ -258,6 +298,10 @@ function formatRowValue(row: QuantRecord, field: string): string {
   if (field === "diagnostics") return formatQuantFactorDiagnostics(row) || "—";
   if (props.section === "factors" && field === "status" && quantFactorMissing(row)) return "缺失";
   if (field === "value" && typeof row.factor === "string") return formatQuantFactorValue(row);
+  if (field === "sourceReasons") return readStrings(row.sourceReasons).join("；") || "—";
+  if (field === "sellTax" && typeof row.sellTax === "number") {
+    return formatValue(row.sellTax);
+  }
   if (field === "fallbackFailures" && Array.isArray(row.fallbackFailures)) {
     return row.fallbackFailures.flatMap((item) => {
       const failure = record(item);
@@ -279,12 +323,15 @@ function formatRowValue(row: QuantRecord, field: string): string {
 function columnLabel(field: string): string {
   if (field === "value" && props.section === "equity") return "组合净值";
   if (field === "volume" && isBigTrades.value) return "成交量（股）";
+  if (isOvernightDaily.value && overnightLabels[field]) return overnightLabels[field];
   return fieldNames[field] ?? field;
 }
 
 const columnWidths: Partial<Record<string, number>> = {
   securityName: 128, date: 135, time: 135, reason: 180, status: 132, coverageStatus: 132, sourceFunction: 165,
   amountSourceVolume: 142, amountVolumeDifference: 177, amountObservedAt: 155, fallbackFailures: 245, diagnostics: 200,
+  signalDate: 116, buyDate: 116, sellDate: 116, sourceSignalAt: 168, sourceFinishedAt: 168, sourceJobId: 280,
+  sourceReasons: 205, revisionIds: 300,
 };
 </script>
 
@@ -328,6 +375,16 @@ const columnWidths: Partial<Record<string, number>> = {
         <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
       </div>
     </dl>
+
+    <section v-if="isOvernightDaily && result" class="quant-phase" aria-label="单区间日线模拟结果">
+      <div class="quant-phase-heading"><h3>日线模拟</h3><span>T+1 买入 · T+2 卖出</span></div>
+      <dl v-if="dailyMetrics.length" class="quant-phase-metrics">
+        <div v-for="item in dailyMetrics" :key="item.field"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
+      </dl>
+      <p v-if="dailyCosts" class="quant-daily-costs">
+        买入佣金 {{ formatValue(dailyCosts.buyCommission, "buyCommission") }} · 卖出佣金 {{ formatValue(dailyCosts.sellCommission, "sellCommission") }} · 最低佣金 {{ formatValue(dailyCosts.minCommission) }} 元 · 卖出税率 {{ formatValue(dailyCosts.sellTax, "sellTax") }} · 滑点 {{ formatValue(dailyCosts.slippagePerShare) }} 元/股<span v-if="typeof dailyReferenceQuantity === 'number'"> · 每笔按 {{ formatValue(dailyReferenceQuantity) }} 股测算</span>
+      </p>
+    </section>
 
     <ul v-if="reasons.length && !(unavailable && job.kind === 'RESEARCH')" class="quant-reasons" aria-label="结果质量说明">
       <li v-for="(reason, index) in reasons" :key="index">{{ reason }}</li>
@@ -389,7 +446,12 @@ const columnWidths: Partial<Record<string, number>> = {
             v-for="field in columns" :key="field" :label="columnLabel(field)"
             :min-width="columnWidths[field] ?? 94"
           >
-            <template #default="{ row }">{{ formatRowValue(row, field) }}</template>
+            <template #default="{ row }">
+              <details v-if="field === 'revisionIds' && Array.isArray(row.revisionIds)" class="quant-revision-list">
+                <summary>{{ row.revisionIds.length }} 条版本</summary><code>{{ row.revisionIds.join("、") }}</code>
+              </details>
+              <template v-else>{{ formatRowValue(row, field) }}</template>
+            </template>
           </el-table-column>
         </el-table>
         <p v-else-if="rowsBusy" class="quant-detail-empty" role="status">正在读取明细…</p>
@@ -432,6 +494,9 @@ const columnWidths: Partial<Record<string, number>> = {
 .quant-phase-heading h3, .quant-ai h3 { margin: 0; font-size: 14px; }
 .quant-phase-heading span { color: var(--color-text-secondary); font-size: 13px; }
 .quant-phase-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px 10px; margin: 0; }
+.quant-daily-costs { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.quant-revision-list summary { cursor: pointer; }
+.quant-revision-list code { white-space: normal; overflow-wrap: anywhere; }
 .quant-data-section, .quant-ai { display: grid; gap: 10px; min-width: 0; }
 .quant-section-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .quant-section-actions > .el-button { margin: 0; min-height: 44px; }
