@@ -2,13 +2,13 @@
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
 
 import { getQuantBacktestOptions, getQuantJobs } from "@/api/quant";
-import type { QuantBacktestOption, QuantCollectMode, QuantCost, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantJob, QuantJobKind, QuantMinutePeriod, QuantOvernightDailyCost, QuantStrategy } from "@/types/quant";
-import { latestResearchDate, QUANT_KINDS, QUANT_MINUTE_PERIODS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
+import type { QuantBacktestOption, QuantCollectMode, QuantCost, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantJob, QuantManualJobKind, QuantMinutePeriod, QuantOvernightDailyCost, QuantStrategy } from "@/types/quant";
+import { latestResearchDate, QUANT_KINDS, QUANT_MANUAL_KINDS, QUANT_MINUTE_PERIODS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
 
 const props = defineProps<{
   busy: boolean;
   serverError: string;
-  initialKind: QuantJobKind;
+  initialKind: QuantManualJobKind;
   initialResearchDate?: string;
   sourceJobId?: string;
   sourceSymbol?: string;
@@ -16,7 +16,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ submit: [draft: QuantDraft] }>();
 
-const kind = ref<QuantJobKind>(props.initialKind);
+const kind = ref<QuantManualJobKind>(props.initialKind);
 const collect = reactive({
   dataType: "DAILY" as QuantDataType,
   assetType: "STOCK" as QuantDailyAsset,
@@ -295,7 +295,7 @@ async function submit() {
       <div class="quant-field">
         <label for="quant-job-kind">任务类型</label>
         <el-select size="large" id="quant-job-kind" v-model="kind" :disabled="busy" aria-label="任务类型">
-          <el-option v-for="(label, key) in QUANT_KINDS" :key="key" :value="key" :label="key === 'RESEARCH' ? '自定义研究' : label" />
+          <el-option v-for="key in QUANT_MANUAL_KINDS" :key="key" :value="key" :label="key === 'RESEARCH' ? '自定义研究' : QUANT_KINDS[key]" />
         </el-select>
       </div>
 

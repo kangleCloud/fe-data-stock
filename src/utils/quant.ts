@@ -1,8 +1,31 @@
 import { getQuantRows } from "@/api/quant";
-import type { QuantDates, QuantDraft, QuantJob, QuantJobKind, QuantJobStatus, QuantRecord, QuantSection, QuantStrategy } from "@/types/quant";
+import type { QuantDates, QuantDraft, QuantJob, QuantJobKind, QuantJobStatus, QuantManualJobKind, QuantRecord, QuantSection, QuantStrategy, QuantTailComparisonGroup, QuantTailComparisonStatus, QuantTailDecision, QuantTailMarketStatus, QuantTailPattern } from "@/types/quant";
 
 export const QUANT_KINDS: Record<QuantJobKind, string> = {
-  COLLECT: "行情采集", RESEARCH: "盘后排名", BACKTEST: "策略回测", AI_ANALYSIS: "DeepSeek 解读",
+  COLLECT: "行情采集", RESEARCH: "盘后排名", TAIL_RESEARCH: "尾盘联合研究", BACKTEST: "策略回测", AI_ANALYSIS: "DeepSeek 解读",
+};
+
+export const QUANT_MANUAL_KINDS = ["COLLECT", "RESEARCH", "BACKTEST", "AI_ANALYSIS"] as const satisfies readonly QuantManualJobKind[];
+
+export const QUANT_TAIL_MARKET_LABELS: Record<QuantTailMarketStatus, string> = {
+  READY: "可评估", WEAK: "市场偏弱，等待", UNVERIFIED: "市场证据待核验",
+};
+
+export const QUANT_TAIL_DECISION_LABELS: Record<QuantTailDecision, string> = {
+  SELECTED: "入选", WATCH: "观察", EXCLUDED: "排除", UNVERIFIED: "待核验",
+};
+
+export const QUANT_TAIL_PATTERN_LABELS: Record<QuantTailPattern, string> = {
+  BREAKOUT_PULLBACK: "突破新高后缩量企稳", ABOVE_VWAP_RISE: "拉升守均价线", VWAP_SUPPORT: "冲高回撤获支撑",
+  BREAK_OPEN: "冲高跌破开盘", FAILED_REBOUND: "反弹未收复开盘", SIDEWAYS: "横盘",
+};
+
+export const QUANT_TAIL_COMPARISON_GROUP_LABELS: Record<QuantTailComparisonGroup, string> = {
+  SHORT: "原短期排名", SECTOR: "板块联合初筛", TAIL: "尾盘确认",
+};
+
+export const QUANT_TAIL_COMPARISON_STATUS_LABELS: Record<QuantTailComparisonStatus, string> = {
+  PENDING: "等待次日行情", READY: "可对照", LIMITED: "有效样本不足", LATE_SIGNAL: "信号晚到", UNAVAILABLE: "不可对照",
 };
 
 export function isFundamentalsCollection(job: QuantJob): boolean {
@@ -135,7 +158,7 @@ export function latestResearchDate(now = new Date()): string {
 }
 
 export function quantResearchDate(job?: QuantJob): string | undefined {
-  if (job?.kind !== "RESEARCH") return undefined;
+  if (job?.kind !== "RESEARCH" && job?.kind !== "TAIL_RESEARCH") return undefined;
   const asOf = job?.result?.asOf;
   return (typeof asOf === "string" ? asOf : job.researchDate) || undefined;
 }

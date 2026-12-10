@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
 import QuantAiTradePlan from "@/components/quant/QuantAiTradePlan.vue";
 import QuantFundamentals from "@/components/quant/QuantFundamentals.vue";
+import QuantTailRanking from "@/components/quant/QuantTailRanking.vue";
 import type { QuantAiCard, QuantFundamentalsCollection, QuantJob, QuantRecord, QuantStrategy } from "@/types/quant";
 import {
   formatQuantFactorContribution, formatQuantFactorDiagnostics, formatQuantFactorPercentile, formatQuantFactorValue,
@@ -37,6 +38,9 @@ const detailBusy = ref(false);
 const listError = ref("");
 const detailError = ref("");
 const detail = ref<QuantJob>();
+const tailLinked = ref(false);
+const preferredView = ref<"tail" | "baseline">();
+const tailVisible = computed(() => (preferredView.value ?? (tailLinked.value ? "tail" : "baseline")) === "tail");
 const rows = ref<QuantRecord[]>([]);
 const page = ref(1);
 const total = ref(0);
@@ -151,6 +155,7 @@ async function loadDetail(id: string): Promise<void> {
   detailBusy.value = true;
   detailError.value = "";
   detail.value = undefined;
+  tailLinked.value = false;
   ++rowsVersion;
   rowsBusy.value = false;
   rowsError.value = "";
@@ -366,13 +371,17 @@ onUnmounted(() => {
           />
         </el-select>
       </div>
-      <div class="overnight-filter overnight-strategy-filter">
+      <div v-if="detail?.status === 'SUCCEEDED' && detail.quality !== 'UNAVAILABLE'" class="overnight-views" role="group" aria-label="候选视图">
+        <el-button size="large" :type="tailVisible ? 'primary' : 'default'" :plain="tailVisible" :aria-pressed="tailVisible" @click="preferredView = 'tail'">尾盘联合排名</el-button>
+        <el-button size="large" :type="!tailVisible ? 'primary' : 'default'" :plain="!tailVisible" :aria-pressed="!tailVisible" @click="preferredView = 'baseline'">原策略排名</el-button>
+      </div>
+      <div v-if="!tailVisible" class="overnight-filter overnight-strategy-filter">
         <label for="quant-strategy-filter">策略周期</label>
         <el-select size="large" id="quant-strategy-filter" v-model="strategy" aria-label="策略周期" @change="reloadFirstPage">
           <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
         </el-select>
       </div>
-      <form class="overnight-filter overnight-search-filter" role="search" aria-label="隔夜候选证券搜索" @submit.prevent="searchCandidates">
+      <form v-if="!tailVisible" class="overnight-filter overnight-search-filter" role="search" aria-label="隔夜候选证券搜索" @submit.prevent="searchCandidates">
         <label for="quant-candidate-keyword">证券代码或简称</label>
         <div class="overnight-search-controls">
           <el-input id="quant-candidate-keyword" v-model="keywordInput" size="large" :maxlength="100" enterkeyhint="search" />
@@ -381,7 +390,7 @@ onUnmounted(() => {
         </div>
       </form>
     </div>
-    <p v-if="result?.recomputedAfterBackfill === true || typeof result?.signalAt === 'string'" class="overnight-evidence">
+    <p v-if="!tailVisible && (result?.recomputedAfterBackfill === true || typeof result?.signalAt === 'string')" class="overnight-evidence">
       <el-tag v-if="result?.recomputedAfterBackfill === true" size="small" effect="plain">补采后重算</el-tag>
       <span v-if="typeof result?.signalAt === 'string'">证据截止 <time :datetime="result.signalAt">{{ formatQuantTime(result.signalAt) }}</time></span>
     </p>
@@ -405,7 +414,8 @@ onUnmounted(() => {
       </div>
     </section>
     <template v-else-if="detail">
-      <dl class="overnight-summary">
+      <QuantTailRanking v-show="tailVisible" :key="detail.jobId" :source-job-id="detail.jobId" :revision="revision" @availability="tailLinked = $event" />
+      <dl v-if="!tailVisible" class="overnight-summary">
         <div class="page-panel"><dt>研究池标的</dt><dd>{{ valueOf(result?.universeCount) }}</dd></div>
         <div class="page-panel"><dt>通过资格核验</dt><dd>{{ valueOf(result?.verifiedCount) }}</dd></div>
         <div v-if="riskCount !== undefined" class="page-panel"><dt>风险</dt><dd>{{ valueOf(riskCount) }}</dd></div>
@@ -415,10 +425,10 @@ onUnmounted(() => {
         <div class="page-panel"><dt>当前策略入选</dt><dd>{{ valueOf(eligibleCount) }}</dd></div>
         <div class="page-panel"><dt>数据质量</dt><dd>{{ qualities[detail.quality ?? ""] ?? "—" }}</dd></div>
       </dl>
-      <ul v-if="reasons.length" class="overnight-warning" aria-label="结果质量说明">
+      <ul v-if="!tailVisible && reasons.length" class="overnight-warning" aria-label="结果质量说明">
         <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
       </ul>
-      <div class="overnight-layout">
+      <div v-if="!tailVisible" class="overnight-layout">
         <section class="page-panel overnight-card" aria-label="候选列表" :aria-busy="rowsBusy">
           <div class="overnight-candidate-heading">
             <h2>隔夜候选</h2>
@@ -525,6 +535,9 @@ onUnmounted(() => {
 .overnight-search-filter { width: min(100%, 336px); }
 .overnight-search-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
 .overnight-search-controls > .el-button { min-height: 44px; margin-inline-start: 0; }
+.overnight-views { display: flex; flex-wrap: wrap; gap: 8px; }
+.overnight-views > .el-button { min-height: 44px; margin-inline-start: 0; }
+.overnight-views > .el-button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
 .overnight-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 10px; margin: 0; }
 .overnight-summary > div, .overnight-card { padding: 14px; min-width: 0; }
 .overnight-summary dt, .overnight-reason, .overnight-factor-figures { color: var(--color-text-secondary); font-size: 13px; }

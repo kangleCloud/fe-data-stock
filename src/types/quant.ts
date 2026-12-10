@@ -1,13 +1,14 @@
 import type { PageQuery, PageResponse } from "@/types/api";
 
-export type QuantJobKind = "COLLECT" | "RESEARCH" | "BACKTEST" | "AI_ANALYSIS";
+export type QuantJobKind = "COLLECT" | "RESEARCH" | "TAIL_RESEARCH" | "BACKTEST" | "AI_ANALYSIS";
+export type QuantManualJobKind = Exclude<QuantJobKind, "TAIL_RESEARCH">;
 export type QuantJobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
 export type QuantDailyAsset = "STOCK" | "INDEX";
 export type QuantStrategy = "short" | "medium" | "long";
 export type QuantDataType = "DAILY" | "MINUTE" | "TRADES";
 export type QuantCollectMode = "FILL_GAPS" | "RECHECK";
 export type QuantMinutePeriod = 1 | 5 | 15 | 30 | 60;
-export type QuantSection = "coverage" | "candidates" | "factors" | "orders" | "trades" | "equity" | "marketData" | "evidence";
+export type QuantSection = "coverage" | "candidates" | "factors" | "orders" | "trades" | "equity" | "marketData" | "evidence" | "comparison";
 
 export interface QuantDates {
   startDate: string;
@@ -61,9 +62,9 @@ export interface QuantParameters {
   AI_ANALYSIS: { resultJobId: string; symbol?: string; strategy?: QuantStrategy };
 }
 
-export type QuantDraft = { [K in QuantJobKind]: { kind: K; parameters: QuantParameters[K] } }[QuantJobKind];
+export type QuantDraft = { [K in QuantManualJobKind]: { kind: K; parameters: QuantParameters[K] } }[QuantManualJobKind];
 export interface QuantReplayDraft {
-  kind: "RESEARCH" | "BACKTEST";
+  kind: "RESEARCH" | "TAIL_RESEARCH" | "BACKTEST";
   parameters: { replayJobId: string };
 }
 
@@ -83,6 +84,69 @@ export interface QuantJob {
   researchDate?: string | null;
   result?: QuantRecord | null;
   error?: string | null;
+}
+
+export type QuantTailMarketStatus = "READY" | "WEAK" | "UNVERIFIED";
+export type QuantTailDecision = "SELECTED" | "WATCH" | "EXCLUDED" | "UNVERIFIED";
+export type QuantTailPattern = "BREAKOUT_PULLBACK" | "ABOVE_VWAP_RISE" | "VWAP_SUPPORT" | "BREAK_OPEN" | "FAILED_REBOUND" | "SIDEWAYS";
+export type QuantTailComparisonGroup = "SHORT" | "SECTOR" | "TAIL";
+export type QuantTailComparisonStatus = "PENDING" | "READY" | "LIMITED" | "LATE_SIGNAL" | "UNAVAILABLE";
+export type QuantTailObservation = "dailyReturn" | "volumeRatio" | "turnoverRate" | "floatMarketCap";
+
+export interface QuantTailResearchResult extends QuantRecord {
+  sourceJobId: string;
+  asOf: string;
+  signalAt?: string | null;
+  strategyVersion?: string;
+  dataVersion?: string;
+  marketStatus?: QuantTailMarketStatus;
+  benchmarkReturn?: number | null;
+  shanghaiReturn?: number | null;
+  upCount?: number;
+  downCount?: number;
+  unknownCount?: number;
+  selectedCount?: number;
+  reasons?: string[];
+}
+
+export interface QuantTailResearchJob extends QuantJob {
+  kind: "TAIL_RESEARCH";
+  result?: QuantTailResearchResult | null;
+}
+
+export interface QuantTailCandidate extends QuantRecord {
+  symbol: string;
+  securityName?: string | null;
+  rank?: number | null;
+  shortRank?: number | null;
+  industryCode?: string | null;
+  industryName?: string | null;
+  score?: number | null;
+  sectorQualifiedRank?: number | null;
+  peerUpCount?: number | null;
+  peerCount?: number | null;
+  peerUpRatio?: number | null;
+  peerUnknownCount?: number | null;
+  industryExcessReturn?: number | null;
+  industryTailReturn?: number | null;
+  supportPrice?: number | null;
+  observationMetrics?: Partial<Record<QuantTailObservation, number | null>> | null;
+  referenceHits?: QuantTailObservation[];
+  pattern?: QuantTailPattern | null;
+  decision: QuantTailDecision;
+  reason?: string | null;
+}
+
+export interface QuantTailComparison extends QuantRecord {
+  group: QuantTailComparisonGroup;
+  status: QuantTailComparisonStatus;
+  nextTradeDate?: string | null;
+  candidateCount: number;
+  sampleCount: number;
+  medianOpenPremium?: number | null;
+  positiveOpenRate?: number | null;
+  meanOpenToCloseReturn?: number | null;
+  reason?: string | null;
 }
 
 export interface QuantAiCard {
@@ -109,6 +173,7 @@ export interface QuantTradePlan {
 export interface QuantJobQuery extends PageQuery {
   kind?: QuantJobKind;
   status?: QuantJobStatus;
+  sourceJobId?: string;
 }
 
 export interface QuantRowsQuery extends PageQuery {

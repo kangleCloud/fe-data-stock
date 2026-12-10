@@ -8,8 +8,8 @@ export function createQuantJob(data: QuantJobRequest): Promise<QuantJob> {
   return request({ method: "POST", url: jobs, data, silentError: true });
 }
 
-export function getQuantJobs(params: QuantJobQuery): Promise<PageResponse<QuantJob>> {
-  return request({ method: "GET", url: jobs, params, silentError: true });
+export function getQuantJobs<T extends QuantJob = QuantJob>(params: QuantJobQuery, signal?: AbortSignal): Promise<PageResponse<T>> {
+  return request({ method: "GET", url: jobs, params, signal, silentError: true });
 }
 
 export function getQuantJob(jobId: string): Promise<QuantJob> {
@@ -28,8 +28,8 @@ export function getQuantMinuteArchive(params: QuantMinuteArchiveQuery): Promise<
   return request({ method: "GET", url: `${jobs}/minute-archive`, params, silentError: true });
 }
 
-export function getQuantRows(jobId: string, params: QuantRowsQuery): Promise<PageResponse<QuantRecord>> {
-  return request({ method: "GET", url: `${jobs}/${encodeURIComponent(jobId)}/rows`, params, silentError: true });
+export function getQuantRows<T extends QuantRecord = QuantRecord>(jobId: string, params: QuantRowsQuery, signal?: AbortSignal): Promise<PageResponse<T>> {
+  return request({ method: "GET", url: `${jobs}/${encodeURIComponent(jobId)}/rows`, params, signal, silentError: true });
 }
 
 export function getQuantFundamentals(jobId: string, symbol: string, signal?: AbortSignal): Promise<QuantFundamentalsResponse> {

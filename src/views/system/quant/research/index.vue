@@ -9,7 +9,7 @@ import QuantJobResult from "@/components/quant/QuantJobResult.vue";
 import QuantMinuteArchive from "@/components/quant/QuantMinuteArchive.vue";
 import QuantOvernight from "@/components/quant/QuantOvernight.vue";
 import { useAuthStore } from "@/stores/auth";
-import type { QuantAiCard, QuantDraft, QuantFundamentalsCollection, QuantJob, QuantJobKind, QuantJobQuery, QuantRecord, QuantReplayDraft, QuantSection, QuantStrategy } from "@/types/quant";
+import type { QuantAiCard, QuantDraft, QuantFundamentalsCollection, QuantJob, QuantJobKind, QuantJobQuery, QuantManualJobKind, QuantRecord, QuantReplayDraft, QuantSection, QuantStrategy } from "@/types/quant";
 import { canAccess } from "@/utils/permission";
 import { formatQuantTime, QUANT_KINDS, QUANT_STATUSES, isFundamentalsCollection, isOvernightDailyBacktest, quantAiCardKey, quantJobLabel, quantRequestId, quantResearchDate, readQuantSection } from "@/utils/quant";
 
@@ -72,7 +72,7 @@ const rowsError = ref("");
 let rowsVersion = 0;
 
 const formOpen = ref(false);
-const formKind = ref<QuantJobKind>("RESEARCH");
+const formKind = ref<QuantManualJobKind>("RESEARCH");
 const initialResearchDate = ref<string>();
 const sourceJobId = ref<string>();
 const sourceSymbol = ref<string>();
@@ -85,7 +85,7 @@ const submitted = ref<QuantJob>();
 let retry: { signature: string; requestId: string } | undefined;
 
 const defaultSection: Record<QuantJobKind, QuantSection> = {
-  COLLECT: "coverage", RESEARCH: "candidates", BACKTEST: "equity", AI_ANALYSIS: "coverage",
+  COLLECT: "coverage", RESEARCH: "candidates", TAIL_RESEARCH: "candidates", BACKTEST: "equity", AI_ANALYSIS: "coverage",
 };
 
 function sectionFor(job: QuantJob): QuantSection {
@@ -301,7 +301,7 @@ function refresh(): void {
   void loadDetail(true);
 }
 
-function openForm(kind: QuantJobKind = "RESEARCH", resultJobId?: string, symbol?: string, strategy?: QuantStrategy): void {
+function openForm(kind: QuantManualJobKind = "RESEARCH", resultJobId?: string, symbol?: string, strategy?: QuantStrategy): void {
   if (!canRun.value || submitting.value) return;
   submissionError.value = "";
   formKind.value = kind;
@@ -333,7 +333,7 @@ function keepResearchSelection(job: QuantJob, explicit: boolean): void {
 
 function replay(): void {
   const job = detail.value;
-  if (!job || job.status !== "SUCCEEDED" || !(job.kind === "RESEARCH" || job.kind === "BACKTEST")
+  if (!job || job.status !== "SUCCEEDED" || !(job.kind === "RESEARCH" || job.kind === "TAIL_RESEARCH" || job.kind === "BACKTEST")
     || isOvernightDailyBacktest(job) || job.result?.replayable !== true) return;
   void submit({ kind: job.kind, parameters: { replayJobId: job.jobId } });
 }
