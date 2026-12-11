@@ -108,16 +108,16 @@ onMounted(load);
 
 <template>
   <section class="management-page stock-admin-page" aria-labelledby="etf-monitor-admin-title">
-    <header class="stock-page-heading">
+    <header class="admin-page-heading">
       <div><h1 id="etf-monitor-admin-title" class="page-title">ETF 监控配置</h1><p class="page-description">ETF 与个股各自最多启用 10 只，完整清单独立排序。</p></div>
-      <div class="stock-page-actions"><el-button v-if="canManage && canSearchDictionary" type="primary" :icon="Plus" @click="openPicker">从字典选择</el-button><el-button v-if="canManage" :icon="Sort" :disabled="!loaded || rows.length < 2" @click="openSorter">调整顺序</el-button><el-button v-if="canRefresh" :icon="Refresh" :disabled="Boolean(submitting)" :loading="submitting === 'REFRESH'" @click="refreshAll">整体刷新</el-button></div>
+      <div class="admin-list-actions"><el-button v-if="canManage && canSearchDictionary" type="primary" :icon="Plus" @click="openPicker">从字典选择</el-button><el-button v-if="canManage" :icon="Sort" :disabled="!loaded || rows.length < 2" @click="openSorter">调整顺序</el-button><el-button v-if="canRefresh" :icon="Refresh" :disabled="Boolean(submitting)" :loading="submitting === 'REFRESH'" @click="refreshAll">整体刷新</el-button></div>
     </header>
     <p class="stock-info">已启用 {{ loaded ? rows.length : "—" }} / {{ LIMIT }} 只。普通页面刷新只读取缓存；ETF 新浪行情与雪球资料分别按来源权限展示。</p>
     <p v-if="refreshResult" class="stock-info" role="status">{{ refreshSummary(refreshResult) }}</p>
-    <div class="page-panel stock-table-panel">
-      <div class="stock-table-toolbar"><div><strong>完整启用清单</strong><span>共 {{ rows.length }} 条</span></div></div>
+    <div class="page-panel admin-list-panel">
+      <div class="table-toolbar"><div><strong>已启用 {{ rows.length }} 只</strong></div></div>
       <p v-if="error" class="stock-error" role="alert">{{ error }}</p>
-      <el-table v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="尚未启用 ETF">
+      <el-table class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="ETF 监控配置" v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="尚未启用 ETF">
         <el-table-column label="ETF" min-width="180"><template #default="{ row }"><div class="stock-symbol-cell"><strong>{{ row.name }}</strong><small>{{ row.symbol }}</small></div></template></el-table-column>
         <el-table-column prop="market" label="市场" width="90" /><el-table-column prop="sortOrder" label="展示顺序" width="110" />
         <el-table-column v-if="canManage" label="操作" width="100"><template #default="{ row }"><el-button link type="danger" :disabled="Boolean(submitting)" :loading="submitting === row.symbol" @click="toggle(row as EtfMonitorConfig, false)">停用</el-button></template></el-table-column>

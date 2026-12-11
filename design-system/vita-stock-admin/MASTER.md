@@ -71,6 +71,13 @@
 
 ## Component Specs
 
+### 管理端列表
+
+- 页面按「标题与主操作、筛选、表格、分页」排列。用 `.admin-page-heading`、`.admin-list-panel` 和 `.admin-filter-form` 复用列表布局。记录总数显示一次，保留字段单位、来源和状态原因。
+- Element Plus 表格使用 `.admin-table`、`flexible`、`scrollbar-always-on` 和 `:scrollbar-tabindex="0"`，并给表格区域命名。给实际列设置宽度，横向滚动留在表格内部。原生表格使用 `AdminTableScroll`。宽表底部常显滚动条，列宽足够时无需横滚。
+- 小于 768px 时，解除会挤占内容的双侧固定列，操作列留在表尾。金额、比例和数量右对齐，说明和长原因可换行。
+- 将分页放在表格外。带条数选择和跳页的列表用 `AdminPagination`，窄屏下分页导航先显示，其他已有控件可换行。筛选使用表单提交，重置使用独立按钮。加载、空结果和失败各有状态反馈。
+
 ### Buttons
 
 ```css

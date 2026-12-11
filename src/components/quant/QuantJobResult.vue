@@ -9,7 +9,7 @@ import {
   formatQuantSecurityName, formatQuantSource, formatQuantTime, isFundamentalsCollection, isOvernightDailyBacktest, QUANT_RESEARCH_COVERAGE_LABELS,
   QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL, quantCandidateStatus, quantExemptionReason,
   QUANT_TAIL_COMPARISON_GROUP_LABELS, QUANT_TAIL_COMPARISON_STATUS_LABELS, QUANT_TAIL_DECISION_LABELS, QUANT_TAIL_MARKET_LABELS,
-  QUANT_TAIL_PATTERN_LABELS, quantFactorLabel, quantFactorMissing, quantJobLabel, quantResearchDate,
+  QUANT_TAIL_PATTERN_LABELS, QUANT_TAIL_PHASE_LABELS, quantFactorLabel, quantFactorMissing, quantJobLabel, quantResearchDate,
 } from "@/utils/quant";
 
 const BaseChart = defineAsyncComponent(() => import("@/components/market/BaseChart.vue"));
@@ -90,7 +90,7 @@ const fieldNames: Record<string, string> = {
   buyPrice: "买价", sellPrice: "卖价", pnl: "盈亏", returnRate: "收益率", equity: "组合净值", drawdown: "回撤",
   benchmarkClose: "基准收盘", cash: "现金", paused: "暂停买入", open: "开盘", high: "最高", low: "最低",
   close: "收盘", volume: "成交量", amount: "成交额", turnover: "换手率", model: "模型", resultJobId: "来源任务", sourceJobId: "来源研究批次", provider: "服务商",
-  key: "证据", id: "编号", replayedFromJobId: "原任务", backtestVersion: "回测引擎版本",
+  key: "证据", id: "编号", replayedFromJobId: "原任务", recomputedFromJobId: "重算来源任务", repairedFromJobId: "补证来源任务", backtestVersion: "回测引擎版本",
   signalDate: "信号日", sourceSignalAt: "证据截止", sourceFinishedAt: "排名完成",
   sourceReasons: "原排名限制", rankingStatus: "排名状态",
   fillBuyPrice: "模拟成交买价", fillSellPrice: "模拟成交卖价", netReturn: "净收益率",
@@ -103,6 +103,7 @@ const fieldNames: Record<string, string> = {
   shortRank: "原短期排名", industryName: "申万一级行业", peerUpCount: "已核验同业上涨", peerCount: "已核验同业", peerUpRatio: "已核验同业上涨占比", peerUnknownCount: "待核验同业",
   industryExcessReturn: "较行业超额", pattern: "尾盘形态", decision: "联合结论", nextTradeDate: "次日交易日", sampleCount: "有效样本",
   medianOpenPremium: "开盘溢价中位数", positiveOpenRate: "正开盘溢价比例", meanOpenToCloseReturn: "开盘至收盘平均收益",
+  scheduledPublishAt: "计划发布时间", evidenceCutoff: "证据截止", repairEvidenceCutoff: "补证截止",
 };
 
 const overnightLabels: Record<string, string> = {
@@ -113,7 +114,7 @@ const overnightLabels: Record<string, string> = {
 const summaryFields: Record<QuantJob["kind"], string[]> = {
   COLLECT: ["dataType", "mode", "tradeDate", "requestedStartDate", "requestedEndDate", "source", "sourceFunction", "selectionMethod", "sourceWindowFrom", "sourceWindowTo", "coverageFrom", "coverageTo", "rowCount", "sourceCounts", "amountSupplementCount", "remainingGapCount", "dataVersion"],
   RESEARCH: ["universeCount", "verifiedCount", "riskCount", "warmupCount", "insufficientDataCount", "candidateCount", "eligibleCount", "sourceCounts", "amountSupplementCount", "remainingGapCount", "dataVersion", "factorVersion", "replayedFromJobId"],
-  TAIL_RESEARCH: ["marketStatus", "benchmarkReturn", "shanghaiReturn", "upCount", "downCount", "unknownCount", "selectedCount", "sourceJobId", "strategyVersion", "dataVersion", "replayedFromJobId"],
+  TAIL_RESEARCH: ["phase", "scheduledPublishAt", "evidenceCutoff", "repairEvidenceCutoff", "marketStatus", "benchmarkReturn", "shanghaiReturn", "upCount", "downCount", "unknownCount", "selectedCount", "sourceJobId", "strategyVersion", "dataVersion", "replayedFromJobId", "recomputedFromJobId", "repairedFromJobId"],
   BACKTEST: ["assetType", "group", "strategy", "benchmark", "universeCount", "sourceJobId", "backtestVersion", "dataVersion", "factorVersion", "replayedFromJobId"],
   AI_ANALYSIS: ["model", "resultJobId", "symbol", "strategy"],
 };
@@ -131,6 +132,7 @@ const tableFields: Record<QuantSection, string[]> = {
 };
 const tailValueLabels: Readonly<Partial<Record<string, Readonly<Partial<Record<string, string>>>>>> = {
   marketStatus: QUANT_TAIL_MARKET_LABELS,
+  phase: QUANT_TAIL_PHASE_LABELS,
   pattern: QUANT_TAIL_PATTERN_LABELS,
   decision: QUANT_TAIL_DECISION_LABELS,
   group: QUANT_TAIL_COMPARISON_GROUP_LABELS,
@@ -304,7 +306,7 @@ function formatValue(value: QuantResultValue | undefined, field = ""): string {
     }).format(value);
   }
   if (typeof value !== "string") return "—";
-  if (["signalAt", "amountObservedAt", "checkedAt", "sourceSignalAt", "sourceFinishedAt"].includes(field)) return formatQuantTime(value);
+  if (["signalAt", "amountObservedAt", "checkedAt", "sourceSignalAt", "sourceFinishedAt", "scheduledPublishAt", "evidenceCutoff", "repairEvidenceCutoff"].includes(field)) return formatQuantTime(value);
   if (["coverageFrom", "coverageTo", "sourceWindowFrom", "sourceWindowTo"].includes(field)) return value.replace("T", " ");
   if (field === "source" || field === "amountSource") return formatQuantSource(value);
   if (field === "factor") return quantFactorLabel(value);
@@ -346,10 +348,16 @@ function formatRowValue(row: QuantRecord, field: string): string {
 function columnLabel(field: string): string {
   if (field === "value" && props.section === "equity") return "组合净值";
   if (field === "volume" && isBigTrades.value) return "成交量（股）";
+  if (isTailResearch.value && field === "phase") return "发布阶段";
   if (isTailResearch.value && field === "candidateCount") return "对照候选数";
   if (isOvernightDaily.value && overnightLabels[field]) return overnightLabels[field];
   return fieldNames[field] ?? field;
 }
+
+const numericColumns = new Set([
+  "rank", "score", "rowCount", "open", "high", "low", "close", "price", "volume", "amount", "turnover",
+  "amountSourceVolume", "amountVolumeDifference", "quantity", "returnRate",
+]);
 
 const columnWidths: Partial<Record<string, number>> = {
   securityName: 128, date: 135, time: 135, reason: 180, status: 132, coverageStatus: 132, sourceFunction: 165,
@@ -451,7 +459,7 @@ const columnWidths: Partial<Record<string, number>> = {
       </div>
       <template v-else>
         <BaseChart v-if="curve && !rowsBusy" :option="curve" accessible-label="所选回测区间组合与基准累计收益" height="240px" />
-        <el-table v-if="columns.length" v-loading="rowsBusy" :data="displayedRows" :scrollbar-tabindex="0" stripe class="quant-result-table">
+        <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="任务明细" v-if="columns.length" v-loading="rowsBusy" :data="displayedRows" stripe class="admin-table">
           <el-table-column v-if="section === 'candidates' && !isTailResearch" type="expand">
             <template #default="{ row }">
               <p v-if="!getComponents(row).length" class="quant-detail-empty">暂无计分项</p>
@@ -470,6 +478,7 @@ const columnWidths: Partial<Record<string, number>> = {
           <el-table-column
             v-for="field in columns" :key="field" :label="columnLabel(field)"
             :min-width="columnWidths[field] ?? 94"
+            :align="numericColumns.has(field) ? 'right' : 'left'"
           >
             <template #default="{ row }">
               <details v-if="field === 'revisionIds' && Array.isArray(row.revisionIds)" class="quant-revision-list">
@@ -482,10 +491,10 @@ const columnWidths: Partial<Record<string, number>> = {
         <p v-else-if="rowsBusy" class="quant-detail-empty" role="status">正在读取明细…</p>
         <el-empty v-else description="暂无明细" :image-size="52" />
       </template>
-      <div v-if="displayedTotal > pageSize" class="quant-detail-pagination">
+      <div v-if="displayedTotal > pageSize" class="pagination-bar">
         <el-pagination
           :current-page="phaseMode ? localPage : page" :page-size="pageSize" :total="displayedTotal" :pager-count="5"
-          layout="prev, pager, next" @current-change="changePage"
+          layout="prev, pager, next" aria-label="任务明细分页" @current-change="changePage"
         />
       </div>
     </section>
@@ -525,12 +534,9 @@ const columnWidths: Partial<Record<string, number>> = {
 .quant-data-section, .quant-ai { display: grid; gap: 10px; min-width: 0; }
 .quant-section-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .quant-section-actions > .el-button { margin: 0; min-height: 44px; }
-.quant-result-table { overflow: hidden; }
-.quant-result-table :deep(.el-scrollbar__wrap:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .quant-factor-list { margin: 0; padding: 10px 14px; display: grid; list-style: none; gap: 6px; font-size: 12px; }
 .quant-factor-list li { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .quant-detail-empty { margin: 0; padding: 10px 14px; color: var(--color-text-secondary); }
-.quant-detail-pagination { display: flex; justify-content: flex-end; overflow: auto; }
 .quant-ai { padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .quant-ai-summary p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quant-ai p, .quant-ai ul { margin: 4px 0 0; font-size: 14px; }

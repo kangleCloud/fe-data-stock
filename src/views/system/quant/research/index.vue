@@ -562,7 +562,7 @@ onUnmounted(() => {
 .quant-job-label strong { font-size: 14px; }
 .quant-job-tags { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; }
 .quant-panel-error { padding: 8px 10px; background: var(--color-surface-subtle); border-radius: var(--radius-sm); color: var(--color-danger); font-size: 13px; overflow-wrap: anywhere; }
-.quant-list-pagination { justify-content: center; overflow: auto; }
+.quant-list-pagination { justify-content: center; }
 .quant-empty, .quant-placeholder { color: var(--color-text-secondary); font-size: 14px; }
 .quant-empty { text-align: center; padding: 18px 8px; }
 .quant-placeholder { min-height: 170px; display: grid; gap: 4px; align-content: center; justify-items: center; }
@@ -577,11 +577,7 @@ onUnmounted(() => {
 .quant-read-panel :deep(.quant-read-field) { display: grid; gap: 4px; width: min(156px, 100%); font-size: 13px; }
 .quant-read-panel :deep(.quant-read-field .el-date-editor) { width: 100%; }
 .quant-read-panel :deep(.el-button) { min-height: 44px; margin: 0; }
-.quant-read-panel :deep(.quant-read-scroll) { overflow-x: auto; min-width: 0; }
-.quant-read-panel :deep(.quant-read-scroll:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-.quant-read-panel :deep(.quant-audit-table) { min-width: 836px; }
-.quant-read-panel :deep(.quant-minute-table) { min-width: 625px; }
-.quant-read-panel :deep(.quant-read-pagination) { justify-content: end; overflow: auto; }
+.quant-read-panel :deep(.quant-read-pagination) { justify-content: end; }
 .quant-read-panel :deep(.quant-read-error) { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }
 .quant-read-panel :deep(.quant-read-empty) { margin: 0; padding: 14px 0; }
 .quant-read-panel :deep(.quant-read-facts) { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; }

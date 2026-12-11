@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminTableScroll from "@/components/admin/AdminTableScroll.vue";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import { enableRiskMapServer, getRiskMapServers, saveRiskMapServer } from "@/api/riskMonitor";
@@ -145,7 +146,7 @@ onBeforeUnmount(() => {
   <section class="page-panel risk-admin-panel" aria-labelledby="map-servers-title">
     <div class="risk-admin-toolbar"><h2 id="map-servers-title">地图代理服务器</h2><div class="risk-admin-actions"><button class="risk-admin-button" :disabled="busy" @click="load">刷新地图服务器</button> <button v-if="writable" class="risk-admin-button is-primary" :disabled="busy" @click="edit()">新增地图服务器</button></div></div>
     <p v-if="error || loadError" class="risk-admin-alert is-error" role="alert">{{ error || loadError }}</p><p v-if="message" class="risk-admin-alert is-success" role="status">{{ message }}</p>
-    <div class="risk-admin-table-wrap"><table class="risk-admin-table"><thead><tr><th>名称</th><th>公网 IP</th><th>位置</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="item in items" :key="item.id"><td><strong>{{ item.name }}</strong></td><td>{{ item.publicIp }}</td><td>{{ item.locationStatus === 'LOCATED' ? `${item.longitude}, ${item.latitude}（${item.coordinateSystem}）` : '未定位' }}</td><td><span class="risk-admin-tag" :class="{ 'is-enabled': item.enabled }">{{ item.enabled ? '已启用' : '已停用' }}</span></td><td><div class="risk-admin-row-actions"><button v-if="writable" class="risk-admin-link" :disabled="busy" @click="edit(item)">编辑</button> <button v-if="writable" class="risk-admin-link" :disabled="busy" @click="toggle(item)">{{ item.enabled ? '停用' : '启用' }}</button></div></td></tr></tbody></table></div>
+    <AdminTableScroll label="公网代理入口"><table class="risk-admin-table"><thead><tr><th>名称</th><th>公网 IP</th><th>位置</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="item in items" :key="item.id"><td><strong>{{ item.name }}</strong></td><td>{{ item.publicIp }}</td><td>{{ item.locationStatus === 'LOCATED' ? `${item.longitude}, ${item.latitude}（${item.coordinateSystem}）` : '未定位' }}</td><td><span class="risk-admin-tag" :class="{ 'is-enabled': item.enabled }">{{ item.enabled ? '已启用' : '已停用' }}</span></td><td><div class="risk-admin-row-actions"><button v-if="writable" class="risk-admin-link" :disabled="busy" @click="edit(item)">编辑</button> <button v-if="writable" class="risk-admin-link" :disabled="busy" @click="toggle(item)">{{ item.enabled ? '停用' : '启用' }}</button></div></td></tr></tbody></table></AdminTableScroll>
     <p v-if="!items.length && !busy && !error && !loadError" class="risk-admin-empty">暂无地图代理服务器</p>
     <form v-if="editing && writable" class="config-form" @submit.prevent="save">
       <h3>{{ form.id ? '编辑地图服务器' : '新增地图服务器' }}</h3>

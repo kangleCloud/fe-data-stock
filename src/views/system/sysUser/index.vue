@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/admin/AdminPagination.vue";
+import { useMediaQuery } from "@vueuse/core";
 import {
   Delete,
   EditPen,
@@ -45,7 +47,10 @@ interface UserFormModel {
   remark: string;
 }
 
+const narrowTable = useMediaQuery("(width < 768px)");
+
 const loading = ref(false);
+const loadError = ref("");
 const submitting = ref(false);
 const drawerVisible = ref(false);
 const editing = ref(false);
@@ -122,10 +127,13 @@ function isProtected(user: SysUser): boolean {
 
 async function loadData(): Promise<void> {
   loading.value = true;
+  loadError.value = "";
   try {
     const result = await getUserPage(query);
     rows.value = result.list ?? [];
     total.value = Number(result.total ?? 0);
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : "用户列表加载失败";
   } finally {
     loading.value = false;
   }
@@ -242,7 +250,7 @@ onMounted(loadData);
 
 <template>
   <section class="management-page" aria-labelledby="user-page-title">
-    <header class="page-heading">
+    <header class="admin-page-heading">
       <div>
         <h1 id="user-page-title" class="page-title">用户管理</h1>
       </div>
@@ -256,14 +264,13 @@ onMounted(loadData);
       </el-button>
     </header>
 
-    <div class="page-panel search-panel">
-      <el-form :model="query" inline label-position="top" @submit.prevent="handleSearch">
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" :model="query" inline label-position="top" @submit.prevent="handleSearch">
         <el-form-item label="用户名">
           <el-input
             v-model.trim="query.userName"
             clearable
             placeholder="输入用户名"
-            @keyup.enter="handleSearch"
           />
         </el-form-item>
         <el-form-item label="昵称">
@@ -271,7 +278,6 @@ onMounted(loadData);
             v-model.trim="query.nickName"
             clearable
             placeholder="输入昵称"
-            @keyup.enter="handleSearch"
           />
         </el-form-item>
         <el-form-item label="手机号">
@@ -279,7 +285,6 @@ onMounted(loadData);
             v-model.trim="query.mobile"
             clearable
             placeholder="输入手机号"
-            @keyup.enter="handleSearch"
           />
         </el-form-item>
         <el-form-item label="状态">
@@ -288,8 +293,8 @@ onMounted(loadData);
             <el-option label="禁用" :value="0" />
           </el-select>
         </el-form-item>
-        <el-form-item class="search-actions">
-          <el-button type="primary" :icon="Search" @click="handleSearch">
+        <el-form-item class="admin-filter-actions">
+          <el-button type="primary" :icon="Search" native-type="submit">
             查询
           </el-button>
           <el-button :icon="Refresh" @click="resetSearch">重置</el-button>
@@ -297,22 +302,17 @@ onMounted(loadData);
       </el-form>
     </div>
 
-    <div class="page-panel table-panel">
-      <div class="table-toolbar">
-        <div>
-          <strong>用户列表</strong>
-          <span>共 {{ total }} 个账号</span>
-        </div>
-      </div>
-
+    <div class="page-panel admin-list-panel">
+      <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
       <el-table
+        class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="用户列表"
         v-loading="loading"
         :data="rows"
         row-key="id"
         stripe
-        empty-text="暂无符合条件的用户"
+        :empty-text="loadError ? '列表未加载' : '暂无符合条件的用户'"
       >
-        <el-table-column label="用户" min-width="170" fixed="left">
+        <el-table-column label="用户" min-width="170" :fixed="!narrowTable && 'left'">
           <template #default="{ row }">
             <div class="identity-cell">
               <span class="identity-avatar">
@@ -362,7 +362,7 @@ onMounted(loadData);
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="150" :fixed="!narrowTable && 'right'">
           <template #default="{ row }">
             <el-button
               v-permission="'system:user:update'"
@@ -394,16 +394,13 @@ onMounted(loadData);
         </el-table-column>
       </el-table>
 
-      <div class="pagination-bar">
-        <el-pagination
-          v-model:current-page="query.pageNum"
-          v-model:page-size="query.pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next, jumper"
-          @change="loadData"
-        />
-      </div>
+      <AdminPagination
+        label="用户列表分页"
+        v-model:current-page="query.pageNum"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        @change="loadData"
+      />
     </div>
 
     <el-drawer
@@ -508,49 +505,6 @@ onMounted(loadData);
 </template>
 
 <style scoped>
-.management-page {
-  display: grid;
-  gap: 18px;
-}
-
-.page-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.search-panel,
-.table-panel {
-  padding: 18px;
-}
-
-.search-panel :deep(.el-form) {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 1fr)) auto;
-  align-items: end;
-  gap: 12px;
-}
-
-.search-panel :deep(.el-form-item) {
-  width: 100%;
-  margin: 0;
-}
-
-.search-actions :deep(.el-form-item__content) {
-  flex-wrap: nowrap;
-}
-
-.table-toolbar strong {
-  font-size: 15px;
-}
-
-.table-toolbar span {
-  margin-left: 10px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-}
-
 .identity-cell {
   display: flex;
   align-items: center;
@@ -592,29 +546,10 @@ onMounted(loadData);
   gap: 0 16px;
 }
 
-@media (max-width: 1199px) {
-  .search-panel :deep(.el-form) {
-    grid-template-columns: repeat(2, minmax(160px, 1fr));
-  }
-}
-
 @media (max-width: 767px) {
-  .page-heading {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .search-panel :deep(.el-form),
   .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .search-actions :deep(.el-form-item__content) {
-    width: 100%;
-  }
-
-  .search-actions .el-button {
-    flex: 1;
-  }
 }
 </style>

@@ -11,7 +11,6 @@
 .risk-admin-button:disabled, .risk-admin-link:disabled { cursor: not-allowed; opacity: .5; }
 .risk-admin-link { padding: 5px 0; color: var(--color-primary); border: 0; background: transparent; cursor: pointer; font-size: 14px; }
 .risk-admin-link:hover:not(:disabled) { color: var(--color-primary-hover); }
-.risk-admin-table-wrap { max-width: 100%; overflow-x: auto; }
 .risk-admin-table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 14px; text-align: left; }
 .risk-admin-table th { padding: 12px; color: var(--color-text-secondary); background: var(--color-surface-subtle); font-weight: 600; white-space: nowrap; }
 .risk-admin-table td { padding: 12px; border-bottom: 1px solid var(--color-border); color: var(--color-text); overflow-wrap: anywhere; }

@@ -3,6 +3,7 @@ import { permissionDirective } from "@/directives/permission";
 import router from "@/router";
 import { pinia } from "@/stores";
 import "@/styles/index.css";
+import "@/styles/admin.css";
 import "@/styles/market.css";
 
 const app = createStockApp();

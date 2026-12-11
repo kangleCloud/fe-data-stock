@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/admin/AdminPagination.vue";
 import { Refresh, Search } from "@element-plus/icons-vue";
 import { onMounted, reactive, ref } from "vue";
 
@@ -47,24 +48,23 @@ onMounted(loadPage);
 
 <template>
   <section class="management-page stock-admin-page" aria-labelledby="stock-profile-title">
-    <header class="stock-page-heading">
+    <header class="admin-page-heading">
       <div>
         <h1 id="stock-profile-title" class="page-title">已同步股票资料</h1>
         <p class="page-description">仅展示选中股票已同步的基础资料；此页只读。</p>
       </div>
     </header>
     <p class="stock-info">这些是 MySQL 保存的历史同步资料。雪球采集总闸关闭时仍可供有权管理员查看；上次同步时间不代表当前报价时间。</p>
-    <div class="page-panel stock-filter-panel">
-      <el-form class="stock-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
-        <el-form-item label="股票代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" @keyup.enter="search" /></el-form-item>
-        <el-form-item label="行业"><el-input v-model.trim="query.industry" clearable placeholder="输入行业" @keyup.enter="search" /></el-form-item>
-        <el-form-item class="stock-filter-actions"><el-button type="primary" :icon="Search" @click="search">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
+        <el-form-item label="股票代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" /></el-form-item>
+        <el-form-item label="行业"><el-input v-model.trim="query.industry" clearable placeholder="输入行业" /></el-form-item>
+        <el-form-item class="admin-filter-actions"><el-button type="primary" :icon="Search" native-type="submit">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
       </el-form>
     </div>
-    <div class="page-panel stock-table-panel">
-      <div class="stock-table-toolbar"><div><strong>历史同步资料</strong><span>共 {{ total }} 条</span></div></div>
+    <div class="page-panel admin-list-panel">
       <p v-if="loadError" class="stock-error" role="alert">{{ loadError }}</p>
-      <el-table v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的历史资料">
+      <el-table class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="已同步股票资料" v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的历史资料">
         <el-table-column label="股票" min-width="180" fixed="left"><template #default="{ row }"><div class="stock-symbol-cell"><strong>{{ row.name }}</strong><small>{{ row.symbol }}</small></div></template></el-table-column>
         <el-table-column prop="market" label="市场" min-width="85" />
         <el-table-column label="行业" min-width="140"><template #default="{ row }">{{ row.industry || "—" }}</template></el-table-column>
@@ -72,12 +72,11 @@ onMounted(loadPage);
         <el-table-column label="总市值 · 元" min-width="145"><template #default="{ row }">{{ formatYuan(row.marketCap) }}</template></el-table-column>
         <el-table-column label="上次同步时间" min-width="185"><template #default="{ row }">{{ formatShanghaiDateTime(row.updatedAt) }}</template></el-table-column>
       </el-table>
-      <div class="pagination-bar">
-        <el-pagination
-          v-model:current-page="query.pageNum" v-model:page-size="query.pageSize"
-          :total="total" :page-sizes="[10, 20, 50, 100]" layout="total, sizes, prev, pager, next, jumper" @change="loadPage"
-        />
-      </div>
+      <AdminPagination
+        label="已同步股票资料分页"
+        v-model:current-page="query.pageNum" v-model:page-size="query.pageSize"
+        :total="total" @change="loadPage"
+      />
     </div>
   </section>
 </template>

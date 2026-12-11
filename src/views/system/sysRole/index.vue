@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/admin/AdminPagination.vue";
+import { useMediaQuery } from "@vueuse/core";
 import {
   Delete,
   EditPen,
@@ -53,9 +55,12 @@ const dataScopeOptions: Array<{ label: string; value: DataScope }> = [
   { label: "自定义", value: "CUSTOM" },
 ];
 
+const narrowTable = useMediaQuery("(width < 768px)");
+
 const grantVisible = ref(false);
 const grantRole = ref<SysRole>();
 const loading = ref(false);
+const loadError = ref("");
 const submitting = ref(false);
 const drawerVisible = ref(false);
 const editing = ref(false);
@@ -127,10 +132,13 @@ function dataScopeLabel(value: DataScope): string {
 
 async function loadData(): Promise<void> {
   loading.value = true;
+  loadError.value = "";
   try {
     const result = await getRolePage(query);
     rows.value = result.list ?? [];
     total.value = Number(result.total ?? 0);
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : "角色列表加载失败";
   } finally {
     loading.value = false;
   }
@@ -233,7 +241,7 @@ onMounted(loadData);
 
 <template>
   <section class="management-page" aria-labelledby="role-page-title">
-    <header class="page-heading">
+    <header class="admin-page-heading">
       <div>
         <h1 id="role-page-title" class="page-title">角色管理</h1>
       </div>
@@ -247,14 +255,13 @@ onMounted(loadData);
       </el-button>
     </header>
 
-    <div class="page-panel search-panel">
-      <el-form :model="query" inline label-position="top" @submit.prevent="handleSearch">
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" :model="query" inline label-position="top" @submit.prevent="handleSearch">
         <el-form-item label="角色名称">
           <el-input
             v-model.trim="query.roleName"
             clearable
             placeholder="输入角色名称"
-            @keyup.enter="handleSearch"
           />
         </el-form-item>
         <el-form-item label="角色编码">
@@ -262,7 +269,6 @@ onMounted(loadData);
             v-model.trim="query.roleCode"
             clearable
             placeholder="输入角色编码"
-            @keyup.enter="handleSearch"
           />
         </el-form-item>
         <el-form-item label="状态">
@@ -271,8 +277,8 @@ onMounted(loadData);
             <el-option label="禁用" :value="0" />
           </el-select>
         </el-form-item>
-        <el-form-item class="search-actions">
-          <el-button type="primary" :icon="Search" @click="handleSearch">
+        <el-form-item class="admin-filter-actions">
+          <el-button type="primary" :icon="Search" native-type="submit">
             查询
           </el-button>
           <el-button :icon="Refresh" @click="resetSearch">重置</el-button>
@@ -280,22 +286,17 @@ onMounted(loadData);
       </el-form>
     </div>
 
-    <div class="page-panel table-panel">
-      <div class="table-toolbar">
-        <div>
-          <strong>角色列表</strong>
-          <span>共 {{ total }} 个角色</span>
-        </div>
-      </div>
-
+    <div class="page-panel admin-list-panel">
+      <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
       <el-table
+        class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="角色列表"
         v-loading="loading"
         :data="rows"
         row-key="id"
         stripe
-        empty-text="暂无符合条件的角色"
+        :empty-text="loadError ? '列表未加载' : '暂无符合条件的角色'"
       >
-        <el-table-column prop="roleName" label="角色名称" min-width="150" fixed="left">
+        <el-table-column prop="roleName" label="角色名称" min-width="150" :fixed="!narrowTable && 'left'">
           <template #default="{ row }">
             <div class="role-name">
               <strong>{{ row.roleName }}</strong>
@@ -326,7 +327,7 @@ onMounted(loadData);
         <el-table-column prop="remark" label="备注" min-width="180">
           <template #default="{ row }">{{ row.remark || "—" }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="操作" width="230" :fixed="!narrowTable && 'right'">
           <template #default="{ row }">
             <el-button v-permission="'system:role:grant'" link type="primary" :disabled="row.isSystem === 1" @click="grantRole = row as SysRole; grantVisible = true">菜单授权</el-button>
             <el-tooltip
@@ -367,16 +368,13 @@ onMounted(loadData);
         </el-table-column>
       </el-table>
 
-      <div class="pagination-bar">
-        <el-pagination
-          v-model:current-page="query.pageNum"
-          v-model:page-size="query.pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next, jumper"
-          @change="loadData"
-        />
-      </div>
+      <AdminPagination
+        label="角色列表分页"
+        v-model:current-page="query.pageNum"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        @change="loadData"
+      />
     </div>
 
     <MenuGrantDrawer v-model="grantVisible" :role="grantRole" />
@@ -459,49 +457,6 @@ onMounted(loadData);
 </template>
 
 <style scoped>
-.management-page {
-  display: grid;
-  gap: 18px;
-}
-
-.page-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.search-panel,
-.table-panel {
-  padding: 18px;
-}
-
-.search-panel :deep(.el-form) {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(170px, 1fr)) auto;
-  align-items: end;
-  gap: 12px;
-}
-
-.search-panel :deep(.el-form-item) {
-  width: 100%;
-  margin: 0;
-}
-
-.search-actions :deep(.el-form-item__content) {
-  flex-wrap: nowrap;
-}
-
-.table-toolbar strong {
-  font-size: 15px;
-}
-
-.table-toolbar span {
-  margin-left: 10px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-}
-
 .role-name {
   display: flex;
   align-items: center;
@@ -535,25 +490,10 @@ code {
   line-height: 1.5;
 }
 
-@media (max-width: 991px) {
-  .search-panel :deep(.el-form) {
-    grid-template-columns: repeat(2, minmax(160px, 1fr));
-  }
-}
-
 @media (max-width: 767px) {
-  .page-heading {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .search-panel :deep(.el-form),
   .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .search-actions .el-button {
-    flex: 1;
-  }
 }
 </style>

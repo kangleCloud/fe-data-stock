@@ -4,7 +4,7 @@ import { request } from "@/utils/request";
 
 const jobs = "/system/quant/jobs";
 
-export function createQuantJob(data: QuantJobRequest): Promise<QuantJob> {
+export function createQuantJob<T extends QuantJob = QuantJob>(data: QuantJobRequest): Promise<T> {
   return request({ method: "POST", url: jobs, data, silentError: true });
 }
 
@@ -12,8 +12,8 @@ export function getQuantJobs<T extends QuantJob = QuantJob>(params: QuantJobQuer
   return request({ method: "GET", url: jobs, params, signal, silentError: true });
 }
 
-export function getQuantJob(jobId: string): Promise<QuantJob> {
-  return request({ method: "GET", url: `${jobs}/${encodeURIComponent(jobId)}`, silentError: true });
+export function getQuantJob<T extends QuantJob = QuantJob>(jobId: string, signal?: AbortSignal): Promise<T> {
+  return request({ method: "GET", url: `${jobs}/${encodeURIComponent(jobId)}`, signal, silentError: true });
 }
 
 export function getQuantBacktestOptions(params: QuantBacktestOptionsQuery): Promise<PageResponse<QuantBacktestOption>> {

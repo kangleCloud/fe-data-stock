@@ -167,33 +167,31 @@ async function submitRecheck(): Promise<void> {
       <p v-if="submissionError" class="quant-read-error" role="alert">{{ submissionError }}</p>
       <p v-if="result.scopeStatus !== 'READY'" class="quant-read-empty" role="status">{{ scopeMessages[result.scopeStatus] }}</p>
       <template v-else>
-        <div class="quant-read-scroll" role="region" aria-label="对账明细" tabindex="0" :aria-busy="busy">
-          <el-table v-loading="busy" :data="result.list" :row-key="rowKey" stripe empty-text="暂无符合条件的记录" class="quant-audit-table">
-            <el-table-column v-if="canRun" label="补采" width="70">
-              <template #default="{ row }">
-                <el-checkbox v-if="row.status === 'GAP'" :model-value="selection.has(rowKey(row as QuantAuditRow))" :disabled="busy || submitting" :aria-label="'补采 ' + row.symbol" @change="select(row as QuantAuditRow, $event === true)" />
-              </template>
-            </el-table-column>
-            <el-table-column prop="symbol" label="证券代码" min-width="110" />
-            <el-table-column prop="securityName" label="证券名称" min-width="128">
-              <template #default="{ row }">{{ formatQuantSecurityName(row.securityName) }}</template>
-            </el-table-column>
-            <el-table-column label="资产" width="92">
-              <template #default="{ row }">{{ assets[(row as QuantAuditRow).assetType] }}</template>
-            </el-table-column>
-            <el-table-column prop="benchmark" label="基准" min-width="104">
-              <template #default="{ row }">{{ row.benchmark || "—" }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="132">
-              <template #default="{ row }">
-                <el-tag size="small" :type="statuses[(row as QuantAuditRow).status].tag">{{ statusLabel(row as QuantAuditRow) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="reason" label="说明" min-width="200">
-              <template #default="{ row }">{{ (!quantExemptionReason(row.status, row.reason) && row.reason) || "—" }}</template>
-            </el-table-column>
-          </el-table>
-        </div>
+        <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="对账明细" :aria-busy="busy" v-loading="busy" :data="result.list" :row-key="rowKey" stripe empty-text="暂无符合条件的记录" class="admin-table">
+          <el-table-column v-if="canRun" label="补采" width="70">
+            <template #default="{ row }">
+              <el-checkbox v-if="row.status === 'GAP'" :model-value="selection.has(rowKey(row as QuantAuditRow))" :disabled="busy || submitting" :aria-label="'补采 ' + row.symbol" @change="select(row as QuantAuditRow, $event === true)" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="symbol" label="证券代码" min-width="110" />
+          <el-table-column prop="securityName" label="证券名称" min-width="128">
+            <template #default="{ row }">{{ formatQuantSecurityName(row.securityName) }}</template>
+          </el-table-column>
+          <el-table-column label="资产" width="92">
+            <template #default="{ row }">{{ assets[(row as QuantAuditRow).assetType] }}</template>
+          </el-table-column>
+          <el-table-column prop="benchmark" label="基准" min-width="104">
+            <template #default="{ row }">{{ row.benchmark || "—" }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="132">
+            <template #default="{ row }">
+              <el-tag size="small" :type="statuses[(row as QuantAuditRow).status].tag">{{ statusLabel(row as QuantAuditRow) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="reason" label="说明" min-width="200">
+            <template #default="{ row }">{{ (!quantExemptionReason(row.status, row.reason) && row.reason) || "—" }}</template>
+          </el-table-column>
+        </el-table>
         <el-pagination
           v-if="result.total > PAGE_SIZE" class="quant-read-pagination" aria-label="对账分页"
           :current-page="page" :page-size="PAGE_SIZE" :total="result.total" :disabled="busy || submitting"

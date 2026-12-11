@@ -262,7 +262,7 @@ async function save() {
 }
 </script>
 <template>
-  <el-drawer v-model="opened" class="portfolio-drawer" :title="position ? '记录持仓' : '新增标的并记录'" size="560px">
+  <el-drawer v-model="opened" class="portfolio-drawer" :title="position ? '记录持仓' : '新增标的并记录'" size="min(560px, 100vw)">
     <el-alert v-if="error" :title="error" type="warning" :closable="false" />
     <el-alert v-if="existingRecord" title="该日期已有记录，保存将覆盖当日数据" type="info" :closable="false" />
     <el-alert v-if="zeroQuantity" title="数量为0时按清仓记录，总市值和总成本按0保存；清仓利润可留空稍后补录" type="info" :closable="false" />

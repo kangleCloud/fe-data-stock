@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/admin/AdminPagination.vue";
+import { useMediaQuery } from "@vueuse/core";
 import { ArrowDown, ArrowUp, Plus, Refresh, Search, Sort } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
@@ -24,6 +26,8 @@ import { canAccess } from "@/utils/permission";
 import { refreshFailure, refreshFeedback, refreshSummary } from "@/utils/monitorRefresh";
 import { formatShanghaiDateTime, moveEnabledSymbol } from "@/utils/stockManagement";
 import "@/styles/stockData.css";
+
+const narrowTable = useMediaQuery("(width < 768px)");
 
 const LIMIT = 10;
 const authStore = useAuthStore();
@@ -197,12 +201,12 @@ onMounted(() => { void Promise.all([loadPage(), loadEnabledList(), loadRefreshSt
 
 <template>
   <section class="management-page stock-admin-page" aria-labelledby="stock-monitor-title">
-    <header class="stock-page-heading">
+    <header class="admin-page-heading">
       <div>
         <h1 id="stock-monitor-title" class="page-title">个股监控配置</h1>
         <p class="page-description">系统级清单最多启用 10 只股票。报价与曲线仅由采集缓存提供。</p>
       </div>
-      <div class="stock-page-actions">
+      <div class="admin-list-actions">
         <el-button v-if="canManage" type="primary" :icon="Plus" @click="openPicker">从字典选股</el-button>
         <el-button v-if="canManage" :icon="Sort" :disabled="!enabledLoaded || listLoading || enabledList.length < 2" @click="openSorter">调整顺序</el-button>
         <el-button v-if="canRefresh" :icon="Refresh" :disabled="Boolean(submitting)" :loading="submitting === 'REFRESH'" @click="refreshAll">整体刷新</el-button>
@@ -212,23 +216,22 @@ onMounted(() => { void Promise.all([loadPage(), loadEnabledList(), loadRefreshSt
     <p class="stock-info">已启用 {{ enabledLoaded ? enabledList.length : "—" }} / {{ LIMIT }} 只。资料为历史同步记录，最后同步时间以资料页显示为准；整体刷新遵循服务端雪球总闸。</p>
     <p v-if="refreshStatus" class="stock-info" role="status">{{ refreshSummary(refreshStatus) }}</p>
 
-    <div class="page-panel stock-filter-panel">
-      <el-form class="stock-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
-        <el-form-item label="股票代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" @keyup.enter="search" /></el-form-item>
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
+        <el-form-item label="股票代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" /></el-form-item>
         <el-form-item label="启用状态">
           <el-select v-model="query.enabled" clearable placeholder="全部状态">
             <el-option label="已启用" :value="true" /><el-option label="已停用" :value="false" />
           </el-select>
         </el-form-item>
-        <el-form-item class="stock-filter-actions"><el-button type="primary" :icon="Search" @click="search">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
+        <el-form-item class="admin-filter-actions"><el-button type="primary" :icon="Search" native-type="submit">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
       </el-form>
     </div>
 
-    <div class="page-panel stock-table-panel">
-      <div class="stock-table-toolbar"><div><strong>配置列表</strong><span>共 {{ total }} 条</span></div></div>
+    <div class="page-panel admin-list-panel">
       <p v-if="loadError" class="stock-error" role="alert">{{ loadError }}</p>
-      <el-table v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的监控配置">
-        <el-table-column label="股票" min-width="165" fixed="left">
+      <el-table class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="股票监控配置" v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的监控配置">
+        <el-table-column label="股票" min-width="165" :fixed="!narrowTable && 'left'">
           <template #default="{ row }"><div class="stock-symbol-cell"><strong>{{ row.name }}</strong><small>{{ row.symbol }}</small></div></template>
         </el-table-column>
         <el-table-column prop="market" label="市场" width="85" />
@@ -236,7 +239,7 @@ onMounted(() => { void Promise.all([loadPage(), loadEnabledList(), loadRefreshSt
         <el-table-column label="显示顺序" width="110"><template #default="{ row }">{{ row.enabled ? row.sortOrder : "—" }}</template></el-table-column>
         <el-table-column label="已同步行业" min-width="140"><template #default="{ row }">{{ row.profile?.industry || "—" }}</template></el-table-column>
         <el-table-column label="资料上次同步" min-width="170"><template #default="{ row }">{{ formatShanghaiDateTime(row.profile?.updatedAt) }}</template></el-table-column>
-        <el-table-column v-if="canManage" label="操作" width="110" fixed="right">
+        <el-table-column v-if="canManage" label="操作" width="110" :fixed="!narrowTable && 'right'">
           <template #default="{ row }">
             <el-button
               link :type="row.enabled ? 'danger' : 'primary'" :loading="submitting === row.symbol"
@@ -248,12 +251,11 @@ onMounted(() => { void Promise.all([loadPage(), loadEnabledList(), loadRefreshSt
           </template>
         </el-table-column>
       </el-table>
-      <div class="pagination-bar">
-        <el-pagination
-          v-model:current-page="query.pageNum" v-model:page-size="query.pageSize"
-          :total="total" :page-sizes="[10, 20, 50, 100]" layout="total, sizes, prev, pager, next, jumper" @change="loadPage"
-        />
-      </div>
+      <AdminPagination
+        label="股票监控配置分页"
+        v-model:current-page="query.pageNum" v-model:page-size="query.pageSize"
+        :total="total" @change="loadPage"
+      />
     </div>
 
     <el-drawer v-model="pickerOpen" title="从交易所字典选择股票" size="min(560px, 92vw)">

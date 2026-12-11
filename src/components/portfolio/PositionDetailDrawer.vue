@@ -137,7 +137,7 @@ async function saved() {
 }
 </script>
 <template>
-  <el-drawer v-model="opened" class="portfolio-drawer" title="持仓详情与收盘记录" size="900px">
+  <el-drawer v-model="opened" class="portfolio-drawer" title="持仓详情与收盘记录" size="min(900px, 100vw)">
     <div v-loading="busy">
       <el-alert v-if="error" :title="error" type="warning" :closable="false" />
       <template v-if="detail">
@@ -168,9 +168,9 @@ async function saved() {
             <el-empty v-else description="暂无收盘记录" />
             <details open>
               <summary>查看收盘记录数据表（历史只读）</summary>
-              <el-table :data="displayRecords" empty-text="暂无记录">
+              <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="持仓历史" class="admin-table" :data="displayRecords" empty-text="暂无记录">
                 <el-table-column label="记录日" min-width="120"><template #default="{ row }">{{ formatTradeDate(row.tradeDate) }}</template></el-table-column>
-                <el-table-column prop="quantity" label="数量" width="90" />
+                <el-table-column prop="quantity" label="数量" width="90" align="right" />
                 <el-table-column label="总市值" align="right" min-width="130"><template #default="{ row }">{{ formatMoney(row.marketValue) }}</template></el-table-column>
                 <el-table-column label="总成本" align="right" min-width="130"><template #default="{ row }">{{ formatMoney(row.totalCost) }}</template></el-table-column>
                 <el-table-column label="持仓浮动盈亏" align="right" min-width="145"><template #default="{ row }">{{ signedMoney(row.unrealizedPnl) }}</template></el-table-column>
@@ -181,9 +181,9 @@ async function saved() {
             </details>
           </el-tab-pane>
           <el-tab-pane label="清仓记录" name="closes">
-            <el-table :data="closes" empty-text="暂无清仓记录">
+            <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="清仓记录" class="admin-table" :data="closes" empty-text="暂无清仓记录">
               <el-table-column label="清仓日" min-width="120"><template #default="{ row }">{{ formatTradeDate(row.closeDate) }}</template></el-table-column>
-              <el-table-column prop="closeQuantity" label="清仓前数量" width="110" />
+              <el-table-column prop="closeQuantity" label="清仓前数量" width="110" align="right" />
               <el-table-column label="成本基数（元）" align="right" min-width="130"><template #default="{ row }">{{ formatMoney(row.costBasis) }}</template></el-table-column>
               <el-table-column label="已实现盈亏（元）" align="right" min-width="145">
                 <template #default="{ row }">
@@ -201,7 +201,7 @@ async function saved() {
             </el-table>
           </el-tab-pane>
           <el-tab-pane v-if="canAudit" label="操作审计" name="audit">
-            <el-table :data="auditRows">
+            <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="审计记录" class="admin-table" :data="auditRows">
               <el-table-column label="操作" width="100"><template #default="{ row }">{{ auditOperationName(row.operation) }}</template></el-table-column>
               <el-table-column prop="operationReason" label="原因" />
               <el-table-column label="原始记录">

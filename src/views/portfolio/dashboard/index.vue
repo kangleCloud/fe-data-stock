@@ -163,55 +163,51 @@ function openClose(id: EntityId) {
             </div>
             <section class="page-panel portfolio-panel">
               <h2>股票 / ETF 分类</h2>
-              <div class="portfolio-table-scroll" role="region" aria-label="股票与 ETF 分类汇总" tabindex="0">
-                <el-table :data="summary.categories" size="small" class="portfolio-category-table">
-                  <el-table-column prop="name" label="类别" />
-                  <el-table-column prop="holdingCount" label="有持仓" />
-                  <el-table-column label="总成本（元）" align="right">
-                    <template #default="{ row }">{{ formatMoney(row.totalCost) }}</template>
-                  </el-table-column>
-                  <el-table-column label="总市值（元）" align="right">
-                    <template #default="{ row }">{{ formatMoney(row.totalMarketValue) }}</template>
-                  </el-table-column>
-                  <el-table-column label="持仓浮动盈亏（元）" align="right">
-                    <template #default="{ row }">{{ signedMoney(row.totalUnrealizedPnl) }}</template>
-                  </el-table-column>
-                  <el-table-column label="已实现盈亏（元）" align="right">
-                    <template #default="{ row }">{{ signedMoney(row.totalRealizedPnl) }}</template>
-                  </el-table-column>
-                  <el-table-column label="累计盈亏（元）" align="right">
-                    <template #default="{ row }">{{ signedMoney(row.totalPnl) }}</template>
-                  </el-table-column>
-                </el-table>
-              </div>
+              <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="股票与 ETF 分类汇总" :data="summary.categories" size="small" class="admin-table">
+                <el-table-column prop="name" label="类别" min-width="90" />
+                <el-table-column prop="holdingCount" label="有持仓" width="82" align="right" />
+                <el-table-column label="总成本（元）" align="right" min-width="126">
+                  <template #default="{ row }">{{ formatMoney(row.totalCost) }}</template>
+                </el-table-column>
+                <el-table-column label="总市值（元）" align="right" min-width="126">
+                  <template #default="{ row }">{{ formatMoney(row.totalMarketValue) }}</template>
+                </el-table-column>
+                <el-table-column label="持仓浮动盈亏（元）" align="right" min-width="126">
+                  <template #default="{ row }">{{ signedMoney(row.totalUnrealizedPnl) }}</template>
+                </el-table-column>
+                <el-table-column label="已实现盈亏（元）" align="right" min-width="126">
+                  <template #default="{ row }">{{ signedMoney(row.totalRealizedPnl) }}</template>
+                </el-table-column>
+                <el-table-column label="累计盈亏（元）" align="right" min-width="126">
+                  <template #default="{ row }">{{ signedMoney(row.totalPnl) }}</template>
+                </el-table-column>
+              </el-table>
             </section>
           </div>
         </el-tab-pane>
         <el-tab-pane label="当前持仓" name="positions" lazy>
           <div class="page-panel portfolio-panel">
-            <div class="portfolio-table-scroll" role="region" aria-label="各持仓最新收盘记录" tabindex="0">
-              <el-table :data="visiblePositions" class="portfolio-position-table" row-key="id" empty-text="暂无当前持仓">
-                <el-table-column prop="nameSnapshot" label="标的" min-width="140" />
-                <el-table-column prop="quantity" label="数量" width="85" />
-                <el-table-column label="总市值（元）" align="right" min-width="130">
-                  <template #default="{ row }">{{ formatMoney(row.marketValue) }}</template>
-                </el-table-column>
-                <el-table-column label="总成本（元）" align="right" min-width="130">
-                  <template #default="{ row }">{{ formatMoney(row.totalCost) }}</template>
-                </el-table-column>
-                <el-table-column label="持仓浮动盈亏（元）" align="right" min-width="175">
-                  <template #default="{ row }">{{ signedMoney(row.unrealizedPnl) }}</template>
-                </el-table-column>
-                <el-table-column label="最新记录日" min-width="125">
-                  <template #default="{ row }">{{ formatTradeDate(row.tradeDate) }}</template>
-                </el-table-column>
-                <el-table-column v-if="canView" label="操作" width="100">
-                  <template #default="{ row }">
-                    <el-button link @click="detail(row.id)">查看详情</el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </div>
+            <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="各持仓最新收盘记录" :data="visiblePositions" class="admin-table" row-key="id" empty-text="暂无当前持仓">
+              <el-table-column prop="nameSnapshot" label="标的" min-width="140" />
+              <el-table-column prop="quantity" label="数量" width="85" align="right" />
+              <el-table-column label="总市值（元）" align="right" min-width="130">
+                <template #default="{ row }">{{ formatMoney(row.marketValue) }}</template>
+              </el-table-column>
+              <el-table-column label="总成本（元）" align="right" min-width="130">
+                <template #default="{ row }">{{ formatMoney(row.totalCost) }}</template>
+              </el-table-column>
+              <el-table-column label="持仓浮动盈亏（元）" align="right" min-width="175">
+                <template #default="{ row }">{{ signedMoney(row.unrealizedPnl) }}</template>
+              </el-table-column>
+              <el-table-column label="最新记录日" min-width="125">
+                <template #default="{ row }">{{ formatTradeDate(row.tradeDate) }}</template>
+              </el-table-column>
+              <el-table-column v-if="canView" label="操作" width="100">
+                <template #default="{ row }">
+                  <el-button link @click="detail(row.id)">查看详情</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
             <div v-if="holdings.length > PAGE_SIZE" class="pagination-bar" role="navigation" aria-label="当前持仓分页">
               <el-pagination v-model:current-page="positionPage" :page-size="PAGE_SIZE" :total="holdings.length" :pager-count="5" layout="prev, pager, next" />
             </div>
@@ -223,33 +219,31 @@ function openClose(id: EntityId) {
               <span>已清仓 {{ summary.closedCount }}</span>
               <span>待补利润 {{ summary.pendingCloseCount }}</span>
             </div>
-            <div class="portfolio-table-scroll" role="region" aria-label="清仓记录" tabindex="0">
-              <el-table :data="visibleCloses" class="portfolio-close-table" row-key="id" empty-text="暂无清仓记录">
-                <el-table-column label="清仓日" min-width="120">
-                  <template #default="{ row }">{{ formatTradeDate(row.closeDate) }}</template>
-                </el-table-column>
-                <el-table-column prop="nameSnapshot" label="标的" min-width="140" />
-                <el-table-column prop="closeQuantity" label="清仓前数量" width="110" />
-                <el-table-column label="成本基数（元）" align="right" min-width="130">
-                  <template #default="{ row }">{{ formatMoney(row.costBasis) }}</template>
-                </el-table-column>
-                <el-table-column label="已实现盈亏（元）" align="right" min-width="145">
-                  <template #default="{ row }">
-                    <el-tag v-if="row.realizedPnl == null" type="warning" effect="plain">待补录</el-tag>
-                    <span v-else>{{ signedMoney(row.realizedPnl) }}</span>
-                  </template>
-                </el-table-column>
-                <el-table-column label="收益率" align="right" min-width="110">
-                  <template #default="{ row }">{{ row.realizedRate == null ? '—' : formatMoney(row.realizedRate) + '%' }}</template>
-                </el-table-column>
-                <el-table-column prop="remark" label="备注" min-width="140" />
-                <el-table-column v-if="canView" label="操作" width="110">
-                  <template #default="{ row }">
-                    <el-button link @click="openClose(row.positionId)">查看持仓</el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </div>
+            <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="清仓记录" :data="visibleCloses" class="admin-table" row-key="id" empty-text="暂无清仓记录">
+              <el-table-column label="清仓日" min-width="120">
+                <template #default="{ row }">{{ formatTradeDate(row.closeDate) }}</template>
+              </el-table-column>
+              <el-table-column prop="nameSnapshot" label="标的" min-width="140" />
+              <el-table-column prop="closeQuantity" label="清仓前数量" width="110" align="right" />
+              <el-table-column label="成本基数（元）" align="right" min-width="130">
+                <template #default="{ row }">{{ formatMoney(row.costBasis) }}</template>
+              </el-table-column>
+              <el-table-column label="已实现盈亏（元）" align="right" min-width="145">
+                <template #default="{ row }">
+                  <el-tag v-if="row.realizedPnl == null" type="warning" effect="plain">待补录</el-tag>
+                  <span v-else>{{ signedMoney(row.realizedPnl) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="收益率" align="right" min-width="110">
+                <template #default="{ row }">{{ row.realizedRate == null ? '—' : formatMoney(row.realizedRate) + '%' }}</template>
+              </el-table-column>
+              <el-table-column prop="remark" label="备注" min-width="140" />
+              <el-table-column v-if="canView" label="操作" width="110">
+                <template #default="{ row }">
+                  <el-button link @click="openClose(row.positionId)">查看持仓</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
             <div v-if="closes.length > PAGE_SIZE" class="pagination-bar" role="navigation" aria-label="清仓记录分页">
               <el-pagination v-model:current-page="closePage" :page-size="PAGE_SIZE" :total="closes.length" :pager-count="5" layout="prev, pager, next" />
             </div>

@@ -13,6 +13,7 @@ export const getUserPage = (params: UserSearchQuery) =>
     url: "/system/sysUser/page",
     method: "GET",
     params,
+    silentError: true,
   });
 
 export const getUserDetail = (id: EntityId) =>

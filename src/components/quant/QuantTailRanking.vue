@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import AdminTableScroll from "@/components/admin/AdminTableScroll.vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 
-import { getQuantJobs, getQuantRows } from "@/api/quant";
-import type { QuantTailCandidate, QuantTailComparison, QuantTailObservation, QuantTailResearchJob } from "@/types/quant";
+import { createQuantJob, getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
+import type { QuantJobQuery, QuantTailCandidate, QuantTailComparison, QuantTailObservation, QuantTailResearchJob } from "@/types/quant";
 import {
   formatQuantSecurityName, formatQuantTime, QUANT_STATUSES, QUANT_TAIL_COMPARISON_GROUP_LABELS,
   QUANT_TAIL_COMPARISON_STATUS_LABELS, QUANT_TAIL_DECISION_LABELS, QUANT_TAIL_MARKET_LABELS, QUANT_TAIL_PATTERN_LABELS,
+  QUANT_TAIL_PHASE_LABELS, quantRequestId,
 } from "@/utils/quant";
 
-const props = defineProps<{ sourceJobId: string; revision: number }>();
+const props = defineProps<{ sourceJobId?: string; researchDate?: string; revision: number; canRun?: boolean }>();
 const emit = defineEmits<{ availability: [linked: boolean] }>();
 
 const PAGE_SIZE = 20;
@@ -19,6 +21,8 @@ const signedPercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximum
 const referenceLabels: Record<QuantTailObservation, string> = {
   dailyReturn: "日涨幅", volumeRatio: "量比", turnoverRate: "换手率", floatMarketCap: "流通市值",
 };
+const qualityLabels: Record<string, string> = { AVAILABLE: "可用", LIMITED: "部分覆盖", UNAVAILABLE: "不可用" };
+type RecomputeMode = "repair" | "upgrade";
 
 const job = shallowRef<QuantTailResearchJob>();
 const jobBusy = ref(false);
@@ -31,18 +35,40 @@ const rowsError = ref("");
 const comparisons = shallowRef<QuantTailComparison[]>([]);
 const comparisonBusy = ref(false);
 const comparisonError = ref("");
+const recomputeJob = shallowRef<QuantTailResearchJob>();
+const recomputeSubmitting = ref(false);
+const recomputeReading = ref(false);
+const recomputeError = ref("");
+const repairSource = shallowRef<QuantTailResearchJob>();
+const repairSourceBusy = ref(false);
+const repairSourceError = ref("");
 
 let batch: AbortController | undefined;
+let jobVersion = 0;
 let rowsVersion = 0;
 let comparisonVersion = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
+let recomputeRequest: { originalId: string; mode: RecomputeMode; requestId: string } | undefined;
 
 const result = computed(() => job.value?.result);
-const inFlight = computed(() => job.value?.status === "QUEUED" || job.value?.status === "RUNNING");
+const inFlight = computed(() => active(job.value));
+const recomputeInFlight = computed(() => active(recomputeJob.value));
+const recomputeMode = computed<RecomputeMode | undefined>(() => {
+  if (!props.canRun || job.value?.status !== "SUCCEEDED") return undefined;
+  if (result.value?.repairable && (job.value.quality === "LIMITED" || job.value.quality === "UNAVAILABLE")) return "repair";
+  if (job.value.quality === "LIMITED" && result.value?.marketStatus === "READY" && result.value.strategyVersion === "short-sector-tail-1") return "upgrade";
+  return undefined;
+});
+const shownResearchDate = computed(() => result.value?.asOf || job.value?.researchDate);
+const emptyMessage = computed(() => props.sourceJobId ? "所选研究批次暂无尾盘联合研究。"
+  : props.researchDate ? "所选交易日暂无尾盘联合研究。" : "暂无尾盘联合研究任务。");
 const marketLabel = computed(() => result.value?.marketStatus ? QUANT_TAIL_MARKET_LABELS[result.value.marketStatus] : "—");
 const reasons = computed(() => Array.from(new Set(result.value?.reasons ?? [])));
+const phaseLabel = computed(() => result.value?.phase ? QUANT_TAIL_PHASE_LABELS[result.value.phase] : "");
+const progress = computed(() => result.value?.progress);
 const nextTradeDate = computed(() => comparisons.value.find((row) => row.nextTradeDate)?.nextTradeDate);
 const canRefreshComparison = computed(() => comparisons.value.some((row) => row.status === "PENDING" || row.status === "LIMITED"));
+const canCompare = computed(() => job.value?.status === "SUCCEEDED" && job.value.quality !== "UNAVAILABLE" && Boolean(result.value?.sourceJobId));
 
 function number(value: number | null | undefined, formatter = integer): string {
   return typeof value === "number" && Number.isFinite(value) ? formatter.format(value) : "—";
@@ -66,6 +92,10 @@ function message(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
 }
 
+function active(task?: QuantTailResearchJob): boolean {
+  return task?.status === "QUEUED" || task?.status === "RUNNING";
+}
+
 function resetResult(): void {
   ++rowsVersion;
   ++comparisonVersion;
@@ -79,36 +109,136 @@ function resetResult(): void {
   comparisonError.value = "";
 }
 
+function showJob(child?: QuantTailResearchJob): void {
+  const previous = job.value;
+  if (previous?.jobId !== child?.jobId) {
+    resetResult();
+    const original = child?.result?.repairedFromJobId;
+    repairSource.value = original && original === previous?.jobId ? previous : undefined;
+    repairSourceBusy.value = false;
+    repairSourceError.value = "";
+  }
+  job.value = child;
+  emit("availability", Boolean(child));
+  if (child?.status === "SUCCEEDED" && (previous?.jobId !== child.jobId || previous.status !== child.status)) {
+    void loadRows();
+    void loadComparison();
+    void loadRepairSource();
+  }
+}
+
+async function loadRepairSource(): Promise<void> {
+  const signal = batch?.signal;
+  const id = result.value?.repairedFromJobId;
+  if (!signal || signal.aborted || !id || repairSource.value?.jobId === id || repairSourceBusy.value) return;
+  const current = () => !signal.aborted && result.value?.repairedFromJobId === id;
+  repairSourceBusy.value = true;
+  repairSourceError.value = "";
+  try {
+    const original = await getQuantJob<QuantTailResearchJob>(id, signal);
+    if (current()) repairSource.value = original;
+  } catch (cause) {
+    if (current()) repairSourceError.value = message(cause, "原联合研究暂不可读取");
+  } finally {
+    if (current()) repairSourceBusy.value = false;
+  }
+}
+
 async function loadJob(): Promise<void> {
   const signal = batch?.signal;
-  if (!signal || signal.aborted || jobBusy.value) return;
+  if (!signal || signal.aborted || jobBusy.value || recomputeSubmitting.value) return;
+  const version = ++jobVersion;
   jobBusy.value = true;
   jobError.value = "";
   try {
-    const pageResult = await getQuantJobs<QuantTailResearchJob>({
-      kind: "TAIL_RESEARCH", sourceJobId: props.sourceJobId, pageNum: 1, pageSize: 1,
-    }, signal);
-    if (signal.aborted) return;
-    const previous = job.value;
-    const child = pageResult.list.find((item) => item.kind === "TAIL_RESEARCH");
-    if (previous?.jobId !== child?.jobId) resetResult();
-    job.value = child;
-    emit("availability", Boolean(child));
-    if (child?.status === "SUCCEEDED" && (previous?.jobId !== child.jobId || previous.status !== child.status)) {
-      void loadRows();
-      void loadComparison();
+    const query: QuantJobQuery = { kind: "TAIL_RESEARCH", pageNum: 1, pageSize: 1 };
+    if (props.sourceJobId) query.sourceJobId = props.sourceJobId;
+    else if (props.researchDate) query.researchDate = props.researchDate;
+    const latest = await getQuantJobs<QuantTailResearchJob>(query, signal);
+    if (signal.aborted || version !== jobVersion) return;
+    const child = latest.list.find((item) => item.kind === "TAIL_RESEARCH");
+    const archiveDate = query.researchDate || child?.result?.asOf || child?.researchDate;
+    if (child && child.status !== "SUCCEEDED" && job.value?.jobId !== child.jobId
+      && (!child.result?.phase || child.result.repairedFromJobId) && (query.sourceJobId || archiveDate)) {
+      const sameScope = query.sourceJobId || shownResearchDate.value === archiveDate;
+      const archiveQuery = query.sourceJobId ? query : { ...query, researchDate: archiveDate ?? undefined };
+      const archived = sameScope && job.value?.status === "SUCCEEDED" ? job.value
+        : (await getQuantJobs<QuantTailResearchJob>({ ...archiveQuery, status: "SUCCEEDED" }, signal)).list.find(
+          (item) => item.kind === "TAIL_RESEARCH" && item.status === "SUCCEEDED");
+      if (signal.aborted || version !== jobVersion) return;
+      if (archived && archived.jobId !== child.jobId) {
+        showJob(archived);
+        recomputeJob.value = child;
+        return;
+      }
     }
+    recomputeJob.value = undefined;
+    showJob(child);
   } catch (cause) {
-    if (!signal.aborted) jobError.value = message(cause, "尾盘联合任务读取失败");
+    if (!signal.aborted && version === jobVersion) jobError.value = message(cause, "尾盘联合任务读取失败");
   } finally {
     if (!signal.aborted) jobBusy.value = false;
+  }
+}
+
+function acceptRecompute(child: QuantTailResearchJob): void {
+  if (child.status === "SUCCEEDED") {
+    recomputeJob.value = undefined;
+    showJob(child);
+  } else {
+    recomputeJob.value = child;
+  }
+}
+
+async function recompute(): Promise<void> {
+  const signal = batch?.signal;
+  const originalId = job.value?.jobId;
+  const mode = recomputeMode.value;
+  if (!signal || signal.aborted || !originalId || !mode || recomputeSubmitting.value || recomputeInFlight.value) return;
+  if (recomputeRequest?.originalId !== originalId || recomputeRequest.mode !== mode) {
+    recomputeRequest = { originalId, mode, requestId: quantRequestId() };
+  }
+  ++jobVersion;
+  recomputeSubmitting.value = true;
+  jobError.value = "";
+  recomputeError.value = "";
+  recomputeJob.value = undefined;
+  try {
+    const child = await createQuantJob<QuantTailResearchJob>({
+      kind: "TAIL_RESEARCH", requestId: recomputeRequest.requestId,
+      parameters: mode === "repair" ? { repairJobId: originalId } : { recomputeJobId: originalId },
+    });
+    if (signal.aborted) return;
+    recomputeRequest = undefined;
+    acceptRecompute(child);
+  } catch (cause) {
+    if (!signal.aborted) recomputeError.value = message(cause, "联合研究重算申请失败，请重试");
+  } finally {
+    if (!signal.aborted) recomputeSubmitting.value = false;
+  }
+}
+
+async function pollRecompute(): Promise<void> {
+  const signal = batch?.signal;
+  const current = recomputeJob.value;
+  if (!signal || signal.aborted || !current || !active(current) || recomputeReading.value) return;
+  recomputeReading.value = true;
+  try {
+    const child = await getQuantJob<QuantTailResearchJob>(current.jobId, signal);
+    if (signal.aborted || recomputeJob.value?.jobId !== current.jobId) return;
+    recomputeError.value = "";
+    acceptRecompute(child);
+  } catch (cause) {
+    if (!signal.aborted) recomputeError.value = message(cause, "重算状态暂不可读取，稍后重试");
+  } finally {
+    if (!signal.aborted) recomputeReading.value = false;
   }
 }
 
 async function loadRows(): Promise<void> {
   const signal = batch?.signal;
   const currentJob = job.value;
-  if (!signal || signal.aborted || currentJob?.status !== "SUCCEEDED") return;
+  if (!signal || signal.aborted || currentJob?.status !== "SUCCEEDED" || currentJob.quality === "UNAVAILABLE") return;
   const version = ++rowsVersion;
   rowsBusy.value = true;
   rowsError.value = "";
@@ -130,7 +260,7 @@ async function loadRows(): Promise<void> {
 async function loadComparison(): Promise<void> {
   const signal = batch?.signal;
   const currentJob = job.value;
-  if (!signal || signal.aborted || comparisonBusy.value || currentJob?.status !== "SUCCEEDED") return;
+  if (!signal || signal.aborted || comparisonBusy.value || !currentJob || !canCompare.value) return;
   const version = ++comparisonVersion;
   comparisonBusy.value = true;
   comparisonError.value = "";
@@ -150,20 +280,29 @@ function changePage(value: number): void {
   void loadRows();
 }
 
-watch(() => props.sourceJobId, (_, __, onCleanup) => {
+watch([() => props.sourceJobId, () => props.researchDate], (_, __, onCleanup) => {
   const controller = new AbortController();
   batch = controller;
   onCleanup(() => controller.abort());
   job.value = undefined;
   jobBusy.value = false;
   jobError.value = "";
+  recomputeJob.value = undefined;
+  recomputeSubmitting.value = false;
+  recomputeReading.value = false;
+  recomputeError.value = "";
+  recomputeRequest = undefined;
+  repairSource.value = undefined;
+  repairSourceBusy.value = false;
+  repairSourceError.value = "";
   resetResult();
   emit("availability", false);
   void loadJob();
 }, { immediate: true });
 
 watch(() => props.revision, () => {
-  void loadJob();
+  if (recomputeInFlight.value) void pollRecompute();
+  else if (!recomputeSubmitting.value) void loadJob();
   if (job.value?.status === "SUCCEEDED") {
     void loadRows();
     void loadComparison();
@@ -172,7 +311,9 @@ watch(() => props.revision, () => {
 
 onMounted(() => {
   timer = setInterval(() => {
-    if (!document.hidden && inFlight.value) void loadJob();
+    if (document.hidden) return;
+    if (recomputeInFlight.value) void pollRecompute();
+    else if (inFlight.value) void loadJob();
   }, 5000);
 });
 onUnmounted(() => clearInterval(timer));
@@ -183,15 +324,33 @@ onUnmounted(() => clearInterval(timer));
     <section class="page-panel tail-card" aria-labelledby="tail-ranking-title">
       <header class="tail-heading">
         <h2 id="tail-ranking-title">尾盘联合排名</h2>
+        <span v-if="shownResearchDate">交易日 <time :datetime="shownResearchDate">{{ shownResearchDate }}</time></span>
         <span v-if="result?.signalAt">发布时间 <time :datetime="result.signalAt">{{ formatQuantTime(result.signalAt) }}</time></span>
+        <span v-if="result?.recomputedFromJobId">按新版规则重算</span>
+        <span v-if="result?.repairedFromJobId">补证重算结果</span>
+        <el-button v-if="recomputeMode" type="primary" plain class="tail-action tail-recompute" :loading="recomputeSubmitting" :disabled="recomputeInFlight" @click="recompute">{{ recomputeMode === "repair" ? "补证重算" : "按新版规则重算" }}</el-button>
       </header>
+      <p v-if="result?.scheduledPublishAt || result?.evidenceCutoff || result?.repairEvidenceCutoff" class="tail-schedule">
+        <span v-if="result?.scheduledPublishAt">计划发布 <time :datetime="result.scheduledPublishAt">{{ formatQuantTime(result.scheduledPublishAt) }}</time></span>
+        <span v-if="result?.evidenceCutoff">证据截止 <time :datetime="result.evidenceCutoff">{{ formatQuantTime(result.evidenceCutoff) }}</time></span>
+        <span v-if="result?.repairEvidenceCutoff">补证截止 <time :datetime="result.repairEvidenceCutoff">{{ formatQuantTime(result.repairEvidenceCutoff) }}</time></span>
+      </p>
       <p v-if="jobError" role="alert" class="tail-warning">{{ jobError }} <el-button link type="primary" class="tail-action" @click="loadJob">重试</el-button></p>
+      <p v-if="recomputeInFlight && recomputeJob" role="status">联合研究重算{{ QUANT_STATUSES[recomputeJob.status] }}</p>
+      <p v-if="recomputeError || recomputeJob?.status === 'FAILED'" role="alert" class="tail-warning">{{ recomputeError || recomputeJob?.error || "联合研究重算失败" }}</p>
       <p v-if="!job && jobBusy" role="status">正在读取联合研究任务…</p>
-      <p v-else-if="!job && !jobError" role="status">所选研究批次暂无尾盘联合研究。</p>
-      <p v-else-if="inFlight && job" role="status">联合研究{{ QUANT_STATUSES[job.status] }}</p>
+      <p v-else-if="!job && !jobError" role="status">{{ emptyMessage }}</p>
+      <template v-else-if="inFlight && job">
+        <div class="tail-progress" role="status">
+          <strong>联合研究{{ QUANT_STATUSES[job.status] }}</strong><span v-if="phaseLabel">{{ phaseLabel }}</span>
+          <span v-if="progress?.industryReady != null || progress?.industryTotal != null">行业证据 {{ number(progress?.industryReady) }} / {{ number(progress?.industryTotal) }}</span>
+          <span v-if="progress?.stockReady != null || progress?.stockTotal != null">个股分钟 {{ number(progress?.stockReady) }} / {{ number(progress?.stockTotal) }}</span>
+        </div>
+        <ul v-if="reasons.length" class="tail-warning" aria-label="待完成证据"><li v-for="reason in reasons" :key="reason">{{ reason }}</li></ul>
+      </template>
       <p v-else-if="job?.status === 'FAILED'" role="alert" class="tail-warning">{{ job.error || "联合研究执行失败" }}</p>
       <template v-else-if="job?.status === 'SUCCEEDED'">
-        <dl class="tail-summary" aria-label="市场及联合入选概况">
+        <dl v-if="job.quality !== 'UNAVAILABLE' || result?.benchmarkReturn != null" class="tail-summary" aria-label="市场及联合入选概况">
           <div><dt>市场判断</dt><dd>{{ marketLabel }}</dd></div>
           <div><dt>沪深 300 涨跌幅</dt><dd>{{ number(result?.benchmarkReturn, signedPercent) }}</dd></div>
           <div v-if="result?.shanghaiReturn != null"><dt>上证指数涨跌幅</dt><dd>{{ number(result.shanghaiReturn, signedPercent) }}</dd></div>
@@ -204,6 +363,18 @@ onUnmounted(() => clearInterval(timer));
           <li v-if="job.quality === 'UNAVAILABLE'">联合研究数据不可用。</li>
           <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
         </ul>
+        <section v-if="result?.repairedFromJobId" class="tail-repair-summary" aria-label="补证重算前后对照" :aria-busy="repairSourceBusy">
+          <h3>补证重算前后对照</h3>
+          <dl class="tail-summary">
+            <div><dt>补证前</dt><dd>{{ qualityLabels[repairSource?.quality ?? ""] ?? "—" }} · 入选 {{ number(repairSource?.result?.selectedCount) }}</dd></div>
+            <div><dt>补证后</dt><dd>{{ qualityLabels[job.quality ?? ""] ?? "—" }} · 入选 {{ number(result?.selectedCount) }}</dd></div>
+          </dl>
+          <p v-if="repairSourceError" role="alert">{{ repairSourceError }} <el-button link type="primary" class="tail-action" @click="loadRepairSource">重试</el-button></p>
+          <details v-if="repairSource?.result?.reasons?.length">
+            <summary>查看补证前的数据说明</summary>
+            <ul><li v-for="reason in repairSource.result.reasons" :key="reason">{{ reason }}</li></ul>
+          </details>
+        </section>
         <div :aria-busy="rowsBusy">
           <p v-if="rowsError" class="tail-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="tail-action" @click="loadRows">重试</el-button></p>
           <p v-else-if="rowsBusy" role="status">正在读取联合候选…</p>
@@ -211,7 +382,7 @@ onUnmounted(() => clearInterval(timer));
             {{ result?.marketStatus === "UNVERIFIED" || job.quality === "LIMITED" ? "证据不足，暂无可确认的联合候选。" : "该批次没有符合联合条件的候选。" }}
           </p>
           <p v-else-if="rows.length && result?.selectedCount === 0" role="status">该批次无联合入选，表内列明各标的结论。</p>
-          <div v-if="rows.length" class="tail-scroll" role="region" aria-label="尾盘联合候选表" tabindex="0">
+          <AdminTableScroll v-if="rows.length" class="tail-scroll" label="尾盘联合候选表">
             <table>
               <thead>
                 <tr>
@@ -239,7 +410,7 @@ onUnmounted(() => clearInterval(timer));
                 </tr>
               </tbody>
             </table>
-          </div>
+          </AdminTableScroll>
           <el-pagination
             v-if="total > PAGE_SIZE" :current-page="page" :page-size="PAGE_SIZE" :total="total" :pager-count="5"
             layout="prev, pager, next" aria-label="联合候选分页" @current-change="changePage"
@@ -248,7 +419,7 @@ onUnmounted(() => clearInterval(timer));
       </template>
     </section>
 
-    <section v-if="job?.status === 'SUCCEEDED'" class="page-panel tail-card" aria-labelledby="tail-comparison-title" :aria-busy="comparisonBusy">
+    <section v-if="canCompare" class="page-panel tail-card" aria-labelledby="tail-comparison-title" :aria-busy="comparisonBusy">
       <header class="tail-heading">
         <h2 id="tail-comparison-title">次日对照</h2>
         <span v-if="nextTradeDate">交易日 <time :datetime="nextTradeDate">{{ nextTradeDate }}</time></span>
@@ -257,7 +428,7 @@ onUnmounted(() => clearInterval(timer));
       <p v-if="comparisonError" class="tail-warning" role="alert">{{ comparisonError }} <el-button link type="primary" class="tail-action" @click="loadComparison">重试</el-button></p>
       <p v-else-if="comparisonBusy && !comparisons.length" role="status">正在读取次日对照…</p>
       <p v-else-if="!comparisons.length" role="status">暂无次日对照结果。</p>
-      <div v-if="comparisons.length" class="tail-scroll" role="region" aria-label="次日三组对照表" tabindex="0">
+      <AdminTableScroll v-if="comparisons.length" class="tail-scroll" label="次日三组对照表">
         <table>
           <thead>
             <tr>
@@ -276,7 +447,7 @@ onUnmounted(() => clearInterval(timer));
             </tr>
           </tbody>
         </table>
-      </div>
+      </AdminTableScroll>
     </section>
   </section>
 </template>
@@ -284,25 +455,30 @@ onUnmounted(() => clearInterval(timer));
 <style scoped>
 .tail-research, .tail-card { display: grid; gap: 12px; min-width: 0; }
 .tail-card { padding: 14px; color: var(--color-text); }
-.tail-card :is(h2, p, dl) { margin: 0; }
+.tail-card :is(h2, h3, p, dl) { margin: 0; }
 .tail-card h2 { font-size: 17px; }
+.tail-card h3 { font-size: 14px; }
 .tail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.tail-heading > span, .tail-summary dt, .tail-reason span, .tail-security span, .tail-context { color: var(--color-text-secondary); font-size: 13px; }
+.tail-heading > span, .tail-schedule, .tail-summary dt, .tail-reason span, .tail-security span, .tail-context { color: var(--color-text-secondary); font-size: 13px; }
+.tail-schedule, .tail-progress { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.tail-repair-summary { display: grid; gap: 8px; padding: 10px; background: var(--color-surface-subtle); }
+.tail-repair-summary summary { cursor: pointer; min-height: 44px; line-height: 44px; }
+.tail-repair-summary summary:focus-visible { outline: 2px solid var(--color-primary); }
 .tail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px 16px; }
 .tail-summary dd { margin: 3px 0 0; font-weight: 650; }
 .tail-warning { border-inline-start: 3px solid var(--color-warning); background: var(--color-warning-soft, var(--color-surface-subtle)); padding: 7px 10px; margin: 0; }
 ul.tail-warning { padding-inline-start: 28px; }
-.tail-scroll { overflow-x: auto; }
-.tail-scroll:focus-visible, .tail-action:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.tail-action:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .tail-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tail-scroll :is(th, td) { padding: 8px 9px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--color-border); }
 .tail-scroll thead th { background: var(--color-surface-subtle); white-space: nowrap; }
-.tail-scroll .tail-number { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tail-scroll .tail-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tail-security { min-width: 92px; overflow-wrap: anywhere; }
 .tail-security span, .tail-reason span, .tail-context { display: block; }
 .tail-reason { min-width: 152px; overflow-wrap: anywhere; }
 .tail-reference-hits { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 5px 0 0; padding: 0; }
 .tail-reference-hits li { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 1px 5px; background: var(--color-surface-subtle); }
 .tail-action { min-height: 44px; }
+.tail-recompute { margin-inline-start: auto; }
 .tail-card .el-pagination { margin-block-start: 8px; }
 </style>

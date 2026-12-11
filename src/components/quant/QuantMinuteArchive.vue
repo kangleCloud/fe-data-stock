@@ -90,18 +90,16 @@ function collect(): void {
         <div v-if="result.coverageTo"><dt>实际末条</dt><dd>{{ formatQuantTime(result.coverageTo) }}</dd></div>
       </dl>
       <p v-if="!result.total" class="quant-read-empty" role="status">所选日期暂无可用分钟归档</p>
-      <div v-else class="quant-read-scroll" role="region" aria-label="分钟 K 线明细" tabindex="0" :aria-busy="busy">
-        <el-table v-loading="busy" :data="result.list" row-key="time" stripe class="quant-minute-table">
-          <el-table-column label="北京时间" min-width="155">
-            <template #default="{ row }">{{ formatQuantTime(row.time) }}</template>
-          </el-table-column>
-          <el-table-column prop="open" label="开盘" width="90" align="right" />
-          <el-table-column prop="high" label="最高" width="90" align="right" />
-          <el-table-column prop="low" label="最低" width="90" align="right" />
-          <el-table-column prop="close" label="收盘" width="90" align="right" />
-          <el-table-column prop="volume" label="成交量" min-width="110" align="right" />
-        </el-table>
-      </div>
+      <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="分钟 K 线明细" v-else :aria-busy="busy" v-loading="busy" :data="result.list" row-key="time" stripe class="admin-table">
+        <el-table-column label="北京时间" min-width="155">
+          <template #default="{ row }">{{ formatQuantTime(row.time) }}</template>
+        </el-table-column>
+        <el-table-column prop="open" label="开盘" width="90" align="right" />
+        <el-table-column prop="high" label="最高" width="90" align="right" />
+        <el-table-column prop="low" label="最低" width="90" align="right" />
+        <el-table-column prop="close" label="收盘" width="90" align="right" />
+        <el-table-column prop="volume" label="成交量" min-width="110" align="right" />
+      </el-table>
       <el-pagination
         v-if="result.total > PAGE_SIZE" class="quant-read-pagination" aria-label="分钟归档分页"
         :current-page="page" :page-size="PAGE_SIZE" :total="result.total" :disabled="busy"

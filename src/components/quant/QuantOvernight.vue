@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminTableScroll from "@/components/admin/AdminTableScroll.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 import { getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
@@ -39,6 +40,11 @@ const listError = ref("");
 const detailError = ref("");
 const detail = ref<QuantJob>();
 const tailLinked = ref(false);
+const tailDate = ref("");
+const useTailBatch = ref(Boolean(props.jobId));
+const tailLookupReady = computed(() => !useTailBatch.value || Boolean(detail.value || detailError.value));
+const tailSourceJobId = computed(() => useTailBatch.value && detail.value?.status === "SUCCEEDED" ? detail.value.jobId : undefined);
+const tailResearchDate = computed(() => tailDate.value || (useTailBatch.value && !tailSourceJobId.value ? quantResearchDate(detail.value) : undefined));
 const preferredView = ref<"tail" | "baseline">();
 const tailVisible = computed(() => (preferredView.value ?? (tailLinked.value ? "tail" : "baseline")) === "tail");
 const rows = ref<QuantRecord[]>([]);
@@ -155,7 +161,6 @@ async function loadDetail(id: string): Promise<void> {
   detailBusy.value = true;
   detailError.value = "";
   detail.value = undefined;
-  tailLinked.value = false;
   ++rowsVersion;
   rowsBusy.value = false;
   rowsError.value = "";
@@ -244,7 +249,15 @@ async function loadHistory(background = false): Promise<void> {
 
 function selectBatch(): void {
   userSelected = true;
+  tailDate.value = "";
+  useTailBatch.value = true;
+  tailLinked.value = false;
   if (selectedId.value) void loadDetail(selectedId.value);
+}
+
+function selectTailDate(): void {
+  useTailBatch.value = false;
+  preferredView.value = "tail";
 }
 
 function resetSelection(): void {
@@ -363,15 +376,22 @@ onUnmounted(() => {
   <section class="overnight" aria-label="隔夜候选">
     <div class="page-panel overnight-filters">
       <div class="overnight-filter overnight-batch-filter">
-        <label for="quant-batch-filter">研究批次</label>
-        <el-select size="large" id="quant-batch-filter" v-model="selectedId" aria-label="研究批次" placeholder="选择盘后批次" :disabled="!history.length" @change="selectBatch">
+        <label for="quant-batch-filter">原策略批次</label>
+        <el-select size="large" id="quant-batch-filter" v-model="selectedId" aria-label="原策略批次" placeholder="选择盘后批次" :disabled="!history.length" @change="selectBatch">
           <el-option
             v-for="item in history" :key="item.jobId" :value="item.jobId"
             :label="batchLabel(item)"
           />
         </el-select>
       </div>
-      <div v-if="detail?.status === 'SUCCEEDED' && detail.quality !== 'UNAVAILABLE'" class="overnight-views" role="group" aria-label="候选视图">
+      <div class="overnight-filter overnight-date-filter">
+        <label for="quant-tail-date">联合研究交易日</label>
+        <el-date-picker
+          id="quant-tail-date" v-model="tailDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD"
+          value-on-clear="" :placeholder="tailSourceJobId ? quantResearchDate(detail) || '所选批次交易日' : '最近交易日'" aria-label="联合研究交易日" @change="selectTailDate"
+        />
+      </div>
+      <div class="overnight-views" role="group" aria-label="候选视图">
         <el-button size="large" :type="tailVisible ? 'primary' : 'default'" :plain="tailVisible" :aria-pressed="tailVisible" @click="preferredView = 'tail'">尾盘联合排名</el-button>
         <el-button size="large" :type="!tailVisible ? 'primary' : 'default'" :plain="!tailVisible" :aria-pressed="!tailVisible" @click="preferredView = 'baseline'">原策略排名</el-button>
       </div>
@@ -394,15 +414,20 @@ onUnmounted(() => {
       <el-tag v-if="result?.recomputedAfterBackfill === true" size="small" effect="plain">补采后重算</el-tag>
       <span v-if="typeof result?.signalAt === 'string'">证据截止 <time :datetime="result.signalAt">{{ formatQuantTime(result.signalAt) }}</time></span>
     </p>
-    <p v-if="latestNotice" class="overnight-warning" role="status">{{ latestNotice }}</p>
-    <p v-if="listError || detailError" class="overnight-warning" role="alert">
+    <p v-if="!tailVisible && latestNotice" class="overnight-warning" role="status">{{ latestNotice }}</p>
+    <p v-if="!tailVisible && (listError || detailError)" class="overnight-warning" role="alert">
       {{ listError || detailError }}
       <el-button link type="primary" class="overnight-button" @click="detailError && selectedId ? loadDetail(selectedId) : loadHistory()">重试</el-button>
     </p>
-    <p v-if="detail && detail.status !== 'SUCCEEDED'" class="overnight-warning" role="status">
+    <QuantTailRanking
+      v-if="tailLookupReady" v-show="tailVisible" :source-job-id="tailSourceJobId" :research-date="tailResearchDate"
+      :revision="revision" :can-run="canRun" @availability="tailLinked = $event"
+    />
+    <p v-else-if="tailVisible" role="status">正在读取所选研究批次…</p>
+    <p v-if="!tailVisible && detail && detail.status !== 'SUCCEEDED'" class="overnight-warning" role="status">
       {{ dateOf(detail) ? dateOf(detail) + " · " : "" }}{{ detail.error || QUANT_STATUSES[detail.status] }}
     </p>
-    <section v-else-if="detail?.quality === 'UNAVAILABLE'" class="page-panel overnight-card">
+    <section v-else-if="!tailVisible && detail?.quality === 'UNAVAILABLE'" class="page-panel overnight-card">
       <el-alert
         type="warning" show-icon :closable="false"
         :title="dateOf(detail) ? dateOf(detail) + ' 研究数据不可用' : '研究数据不可用'"
@@ -413,9 +438,8 @@ onUnmounted(() => {
         <el-button @click="emit('records')">查看任务记录</el-button>
       </div>
     </section>
-    <template v-else-if="detail">
-      <QuantTailRanking v-show="tailVisible" :key="detail.jobId" :source-job-id="detail.jobId" :revision="revision" @availability="tailLinked = $event" />
-      <dl v-if="!tailVisible" class="overnight-summary">
+    <template v-else-if="!tailVisible && detail">
+      <dl class="overnight-summary">
         <div class="page-panel"><dt>研究池标的</dt><dd>{{ valueOf(result?.universeCount) }}</dd></div>
         <div class="page-panel"><dt>通过资格核验</dt><dd>{{ valueOf(result?.verifiedCount) }}</dd></div>
         <div v-if="riskCount !== undefined" class="page-panel"><dt>风险</dt><dd>{{ valueOf(riskCount) }}</dd></div>
@@ -425,10 +449,10 @@ onUnmounted(() => {
         <div class="page-panel"><dt>当前策略入选</dt><dd>{{ valueOf(eligibleCount) }}</dd></div>
         <div class="page-panel"><dt>数据质量</dt><dd>{{ qualities[detail.quality ?? ""] ?? "—" }}</dd></div>
       </dl>
-      <ul v-if="!tailVisible && reasons.length" class="overnight-warning" aria-label="结果质量说明">
+      <ul v-if="reasons.length" class="overnight-warning" aria-label="结果质量说明">
         <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
       </ul>
-      <div v-if="!tailVisible" class="overnight-layout">
+      <div class="overnight-layout">
         <section class="page-panel overnight-card" aria-label="候选列表" :aria-busy="rowsBusy">
           <div class="overnight-candidate-heading">
             <h2>隔夜候选</h2>
@@ -439,15 +463,15 @@ onUnmounted(() => {
           <p v-else-if="keyword && total === 0" role="status">没有匹配的证券</p>
           <p v-else-if="!keyword && eligibleCount === undefined" role="status">该批次没有此策略的评估结果</p>
           <p v-else-if="!keyword && eligibleCount === 0" role="status">{{ coverageInsufficient ? "覆盖不足，暂无可确认的候选" : assessedCount ? "无合格候选" : "该批次没有此策略的评估结果" }}</p>
-          <div class="overnight-scroll" role="region" aria-label="候选表格" tabindex="0">
+          <AdminTableScroll class="overnight-scroll" label="候选表格">
             <table v-if="rows.length">
-              <thead><tr><th scope="col">排名</th><th scope="col">证券代码</th><th scope="col">证券名称</th><th scope="col">综合分</th><th scope="col">状态</th></tr></thead>
+              <thead><tr><th scope="col" class="overnight-number">排名</th><th scope="col">证券代码</th><th scope="col">证券名称</th><th scope="col" class="overnight-number">综合分</th><th scope="col">状态</th></tr></thead>
               <tbody>
                 <tr v-for="row in rows" :key="keyOf(row)" :class="{ 'overnight-selected': selectedKey === keyOf(row) }">
-                  <td>{{ valueOf(row.rank) }}</td>
+                  <td class="overnight-number">{{ valueOf(row.rank) }}</td>
                   <td><el-button link type="primary" class="overnight-button" :aria-pressed="selectedKey === keyOf(row)" @click="selectRow(row, $event)">{{ row.symbol }}</el-button></td>
                   <td class="overnight-security-name">{{ formatQuantSecurityName(row.securityName) }}</td>
-                  <td>{{ valueOf(row.score) }}</td>
+                  <td class="overnight-number">{{ valueOf(row.score) }}</td>
                   <td>
                     {{ quantCandidateStatus(row) }}
                     <span v-if="row.eligible !== true && row.reason && !quantExemptionReason(row.coverageStatus, row.reason)" class="overnight-reason">{{ row.reason }}</span>
@@ -455,7 +479,7 @@ onUnmounted(() => {
                 </tr>
               </tbody>
             </table>
-          </div>
+          </AdminTableScroll>
           <el-pagination
             v-if="total > PAGE_SIZE" :current-page="page" :page-size="PAGE_SIZE" :total="total" :pager-count="5"
             layout="prev, pager, next" aria-label="候选分页" @current-change="changePage"
@@ -474,7 +498,7 @@ onUnmounted(() => {
               <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'fundamentals'" @click="activePanel = 'fundamentals'">基本面</el-button>
               <el-button link type="primary" class="overnight-button" :aria-pressed="activePanel === 'ai'" @click="activePanel = 'ai'">AI 解读</el-button>
             </div>
-            <div v-if="activePanel === 'factors'" class="overnight-scroll" role="region" aria-label="因子明细" tabindex="0">
+            <AdminTableScroll v-if="activePanel === 'factors'" class="overnight-scroll" label="因子明细">
               <table v-if="factors.length">
                 <thead><tr><th scope="col">因子</th><th scope="col">原始值</th><th scope="col">百分位</th><th scope="col">权重</th><th scope="col">评分贡献</th></tr></thead>
                 <tbody>
@@ -492,7 +516,7 @@ onUnmounted(() => {
               <p v-if="factorsBusy" role="status">正在读取因子明细…</p>
               <p v-else-if="factorsError" role="alert">因子明细读取失败 <el-button link type="primary" class="overnight-button" @click="loadFactors">重试</el-button></p>
               <p v-else-if="!factors.length">暂无可用因子明细</p>
-            </div>
+            </AdminTableScroll>
             <QuantFundamentals
               v-else-if="activePanel === 'fundamentals' && typeof selected.symbol === 'string'"
               :job-id="detail.jobId" :symbol="selected.symbol" :can-run="canRun"
@@ -517,8 +541,8 @@ onUnmounted(() => {
         </Teleport>
       </div>
     </template>
-    <p v-else-if="busy || detailBusy" role="status">正在读取盘后候选…</p>
-    <div v-else-if="!listError && !detailError" class="page-panel overnight-card">
+    <p v-else-if="!tailVisible && (busy || detailBusy)" role="status">正在读取盘后候选…</p>
+    <div v-else-if="!tailVisible && !listError && !detailError" class="page-panel overnight-card">
       <p role="status">暂无可查看的盘后评估结果</p>
       <el-button link type="primary" class="overnight-button" @click="emit('records')">查看任务记录</el-button>
     </div>
@@ -531,6 +555,8 @@ onUnmounted(() => {
 .overnight-filter { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
 .overnight-filter label { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-batch-filter { width: min(100%, 330px); }
+.overnight-date-filter { width: min(100%, 190px); }
+.overnight-date-filter :deep(.el-date-editor) { width: 100%; }
 .overnight-strategy-filter { width: min(100%, 190px); }
 .overnight-search-filter { width: min(100%, 336px); }
 .overnight-search-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
@@ -552,11 +578,10 @@ ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-card h3 { font-size: 14px; }
 .overnight-candidate-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .overnight-candidate-heading span { color: var(--color-text-secondary); font-size: 13px; }
-.overnight-scroll { overflow-x: auto; }
-.overnight-scroll:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .overnight-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .overnight-scroll th, .overnight-scroll td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--color-border); vertical-align: top; }
 .overnight-scroll th { white-space: nowrap; background: var(--color-surface-subtle); }
+.overnight-scroll .overnight-number { text-align: right; font-variant-numeric: tabular-nums; }
 .overnight-security-name { min-width: 96px; overflow-wrap: anywhere; }
 .overnight-selected { background: var(--color-primary-soft); }
 .overnight-reason, .overnight-factor-figures { display: block; overflow-wrap: anywhere; }

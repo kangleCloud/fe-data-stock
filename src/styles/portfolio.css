@@ -109,22 +109,6 @@
   margin-bottom: 6px;
   font-size: 15px;
 }
-.portfolio-table-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-}
-.portfolio-table-scroll:focus-visible {
-  outline-offset: -3px;
-}
-.portfolio-category-table {
-  min-width: 660px;
-}
-.portfolio-position-table {
-  min-width: 885px;
-}
-.portfolio-close-table {
-  min-width: 1005px;
-}
 .portfolio-close-counts {
   margin-bottom: 10px;
 }
@@ -164,9 +148,6 @@
   }
   .portfolio-filters .el-input {
     width: 100%;
-  }
-  .portfolio-drawer {
-    width: 100% !important;
   }
 }
 

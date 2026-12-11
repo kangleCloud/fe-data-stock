@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from "@vueuse/core";
 import { Plus, Search, Refresh } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox, type TableInstance } from "element-plus";
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
@@ -11,6 +12,8 @@ import { usePermissionStore } from "@/stores/permission";
 import type { MenuManagementNode, MenuNodeType, MenuQuery, MenuRequest, PermissionRequest } from "@/types/menu";
 import { canAccess } from "@/utils/permission";
 import { filterMenuTree, flattenMenus, isBuiltinNode, isProtectedMenu, nodeLabel, validParents, validateMenuForm } from "@/utils/menu";
+
+const narrowTable = useMediaQuery("(width < 768px)");
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -142,27 +145,27 @@ onMounted(load);
 
 <template>
   <section class="management-page" aria-labelledby="menu-title">
-    <header class="page-heading"><div><h1 id="menu-title" class="page-title">菜单管理</h1></div><div class="menu-actions"><el-button v-if="can('add')" :icon="Plus" :disabled="busy" @click="open('DIRECTORY')">新增目录</el-button><el-button v-if="can('add')" type="primary" :icon="Plus" :disabled="busy" @click="open('MENU')">新增菜单</el-button></div></header>
-    <div class="page-panel search-panel">
-      <el-form inline label-position="top" @submit.prevent="search">
-        <el-form-item label="菜单名称"><el-input v-model.trim="query.menuName" clearable @keyup.enter="search" /></el-form-item>
+    <header class="admin-page-heading"><div><h1 id="menu-title" class="page-title">菜单管理</h1></div><div class="admin-list-actions"><el-button v-if="can('add')" :icon="Plus" :disabled="busy" @click="open('DIRECTORY')">新增目录</el-button><el-button v-if="can('add')" type="primary" :icon="Plus" :disabled="busy" @click="open('MENU')">新增菜单</el-button></div></header>
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" inline label-position="top" @submit.prevent="search">
+        <el-form-item label="菜单名称"><el-input v-model.trim="query.menuName" clearable /></el-form-item>
         <el-form-item label="类型"><el-select v-model="query.nodeType" clearable placeholder="全部"><el-option v-for="(label, value) in labels" :key="value" :label="label" :value="value" /></el-select></el-form-item>
         <el-form-item label="状态"><el-select v-model="query.status" clearable placeholder="全部"><el-option label="启用" :value="1" /><el-option label="停用" :value="0" /></el-select></el-form-item>
-        <el-form-item><el-button type="primary" :icon="Search" @click="search">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
+        <el-form-item class="admin-filter-actions"><el-button type="primary" :icon="Search" native-type="submit">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
       </el-form>
     </div>
-    <div class="page-panel table-panel">
-      <div class="table-toolbar"><strong>菜单树</strong><div><el-button @click="expandAll(true)">全部展开</el-button><el-button @click="expandAll(false)">全部收起</el-button><el-button :loading="loading" @click="load">刷新</el-button><el-button :disabled="busy" @click="refreshNavigation">刷新导航权限</el-button></div></div>
+    <div class="page-panel admin-list-panel">
+      <div class="table-toolbar"><strong>菜单树</strong><div class="admin-list-actions"><el-button @click="expandAll(true)">全部展开</el-button><el-button @click="expandAll(false)">全部收起</el-button><el-button :loading="loading" @click="load">刷新</el-button><el-button :disabled="busy" @click="refreshNavigation">刷新导航权限</el-button></div></div>
       <el-alert v-if="error" :title="`菜单数据加载失败：${error}`" type="error" :closable="false" show-icon />
-      <el-table ref="table" v-loading="loading" :data="rows" row-key="nodeKey" :expand-row-keys="expanded" :tree-props="{ children: 'children' }" :empty-text="error ? '加载失败，请重试' : '暂无菜单，请创建一级目录或调整查询条件'">
-        <el-table-column label="菜单名称" min-width="240" fixed="left"><template #default="{ row }">{{ nodeLabel(row as MenuManagementNode) }} <el-tag v-if="isBuiltinNode(row as MenuManagementNode)" size="small">内置</el-tag></template></el-table-column>
+      <el-table class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="菜单树" ref="table" v-loading="loading" :data="rows" row-key="nodeKey" :expand-row-keys="expanded" :tree-props="{ children: 'children' }" :empty-text="error ? '加载失败，请重试' : '暂无菜单，请创建一级目录或调整查询条件'">
+        <el-table-column label="菜单名称" min-width="240" :fixed="!narrowTable && 'left'"><template #default="{ row }">{{ nodeLabel(row as MenuManagementNode) }} <el-tag v-if="isBuiltinNode(row as MenuManagementNode)" size="small">内置</el-tag></template></el-table-column>
         <el-table-column label="类型" width="90"><template #default="{ row }">{{ labels[row.nodeType as MenuNodeType] }}</template></el-table-column>
         <el-table-column label="路由 / 标识" min-width="180"><template #default="{ row }">{{ row.nodeType === 'BUTTON' ? '—' : row.routeLink || '—' }}</template></el-table-column>
         <el-table-column label="关联权限" min-width="190"><template #default="{ row }">{{ row.nodeType === 'BUTTON' ? row.permissionCode : (row.children || []).filter((node: MenuManagementNode) => node.nodeType === 'BUTTON').map((node: MenuManagementNode) => node.permissionCode).filter(Boolean).join('、') || '—' }}</template></el-table-column>
         <el-table-column prop="sortNo" label="排序" width="70" />
         <el-table-column label="显示" width="80"><template #default="{ row }">{{ row.nodeType === 'BUTTON' ? '—' : row.visible === 1 ? '显示' : '隐藏' }}</template></el-table-column>
         <el-table-column label="状态" width="85"><template #default="{ row }"><el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" min-width="230" fixed="right">
+        <el-table-column label="操作" min-width="230" :fixed="!narrowTable && 'right'">
           <template #default="{ row }">
             <el-button v-if="can('add') && row.nodeType !== 'BUTTON'" link type="primary" :disabled="busy" @click="open(row.nodeType === 'MENU' ? 'BUTTON' : 'MENU', undefined, row as MenuManagementNode)">{{ row.nodeType === 'MENU' ? '新增按钮' : '新增菜单' }}</el-button>
             <el-button v-if="can('add') && row.nodeType === 'DIRECTORY'" link :disabled="busy" @click="open('DIRECTORY', undefined, row as MenuManagementNode)">新增目录</el-button>
@@ -213,13 +216,6 @@ onMounted(load);
   </section>
 </template>
 <style scoped>
-.management-page { display: grid; gap: 18px; }
-.page-heading, .table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.search-panel, .table-panel { padding: 18px; min-width: 0; }
-.search-panel :deep(.el-form) { display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)) auto; align-items: end; gap: 12px; }
-.search-panel :deep(.el-form-item) { margin: 0; }
 .el-select { width: 100%; }
-.menu-actions { display: flex; gap: 8px; }
 .field-help { color: var(--color-text-secondary); font-size: 12px; }
-@media (max-width: 767px) { .page-heading, .table-toolbar { align-items: stretch; flex-direction: column; } .search-panel :deep(.el-form) { grid-template-columns: 1fr; } }
 </style>

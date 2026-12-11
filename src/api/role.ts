@@ -13,6 +13,7 @@ export const getRolePage = (params: RoleSearchQuery) =>
     url: "/system/sysRole/page",
     method: "GET",
     params,
+    silentError: true,
   });
 
 export const getRoleDetail = (id: EntityId) =>

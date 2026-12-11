@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/admin/AdminPagination.vue";
 import { Plus, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage, type FormInstance, type FormRules } from "element-plus";
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
@@ -82,36 +83,34 @@ onMounted(loadPage);
 
 <template>
   <section class="management-page stock-admin-page" aria-labelledby="stock-dictionary-title">
-    <header class="stock-page-heading">
+    <header class="admin-page-heading">
       <div>
         <h1 id="stock-dictionary-title" class="page-title">交易所股票字典</h1>
         <p class="page-description">沪深北交易所股票代码与名称清单；可手工补录，不包含雪球报价。</p>
       </div>
-      <div class="stock-page-actions">
+      <div class="admin-list-actions">
         <el-button v-if="canAdd" type="primary" :icon="Plus" @click="openCreate">新增股票</el-button>
       </div>
     </header>
-    <div class="page-panel stock-filter-panel">
-      <el-form class="stock-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
-        <el-form-item label="股票代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" @keyup.enter="search" /></el-form-item>
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
+        <el-form-item label="股票代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" /></el-form-item>
         <el-form-item label="市场"><el-select v-model="query.market" clearable placeholder="全部市场"><el-option label="上海" value="SH" /><el-option label="深圳" value="SZ" /><el-option label="北京" value="BJ" /></el-select></el-form-item>
-        <el-form-item class="stock-filter-actions"><el-button type="primary" :icon="Search" @click="search">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
+        <el-form-item class="admin-filter-actions"><el-button type="primary" :icon="Search" native-type="submit">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
       </el-form>
     </div>
-    <div class="page-panel stock-table-panel">
-      <div class="stock-table-toolbar"><div><strong>股票字典</strong><span>共 {{ total }} 条</span></div></div>
+    <div class="page-panel admin-list-panel">
       <p v-if="loadError" class="stock-error" role="alert">{{ loadError }}</p>
-      <el-table v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的股票">
+      <el-table class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="股票字典" v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的股票">
         <el-table-column label="股票" min-width="180"><template #default="{ row }"><div class="stock-symbol-cell"><strong>{{ row.name }}</strong><small>{{ row.symbol }}</small></div></template></el-table-column>
         <el-table-column prop="code" label="代码" min-width="130" />
         <el-table-column prop="market" label="市场" min-width="100" />
       </el-table>
-      <div class="pagination-bar">
-        <el-pagination
-          v-model:current-page="query.pageNum" v-model:page-size="query.pageSize"
-          :total="total" :page-sizes="[10, 20, 50, 100]" layout="total, sizes, prev, pager, next, jumper" @change="loadPage"
-        />
-      </div>
+      <AdminPagination
+        label="股票字典分页"
+        v-model:current-page="query.pageNum" v-model:page-size="query.pageSize"
+        :total="total" @change="loadPage"
+      />
     </div>
     <el-drawer v-model="createOpen" title="新增字典股票" size="min(440px, 92vw)" :close-on-click-modal="!creating" :close-on-press-escape="!creating" :show-close="!creating">
       <p class="stock-info">手工补录仅更新股票字典。需要监控时，请到“个股监控配置”页启用。</p>

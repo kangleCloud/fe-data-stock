@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from "@vueuse/core";
 import { computed, ref } from "vue";
 import { positions } from "@/api/portfolio";
 import DailyEntryDrawer from "@/components/portfolio/DailyEntryDrawer.vue";
@@ -11,6 +12,8 @@ import { assetName, formatMoney, formatTradeDate, signedMoney } from "@/utils/po
 import type { EntityId } from "@/types/api";
 import type { PortfolioPosition } from "@/types/portfolio";
 import "@/styles/portfolio.css";
+
+const narrowTable = useMediaQuery("(width < 768px)");
 
 const page = usePortfolioPage(positions.page);
 page.query.holdingOnly = true;
@@ -52,25 +55,25 @@ function reset() {
       </div>
     </header>
     <section class="page-panel portfolio-panel">
-      <div class="portfolio-filters">
-        <el-input v-model="page.query.keyword" clearable placeholder="代码或名称" @keyup.enter="page.load(true)" />
-        <el-select v-model="page.query.assetType" clearable placeholder="资产类型">
+      <form class="portfolio-filters" @submit.prevent="page.load(true)">
+        <el-input v-model="page.query.keyword" clearable placeholder="代码或名称" aria-label="代码或名称" />
+        <el-select v-model="page.query.assetType" clearable placeholder="资产类型" aria-label="资产类型">
           <el-option label="股票" value="STOCK" />
           <el-option label="ETF" value="ETF" />
         </el-select>
         <el-checkbox v-model="page.query.holdingOnly">仅有持仓</el-checkbox>
-        <el-button @click="page.load(true)">查询</el-button>
+        <el-button type="primary" native-type="submit">查询</el-button>
         <el-button @click="reset">重置</el-button>
-      </div>
+      </form>
       <el-alert v-if="page.error.value" :title="page.error.value" type="error" :closable="false" />
-      <el-table v-loading="page.loading.value" :data="page.rows.value" empty-text="暂无持仓，可新增标的">
+      <el-table flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="持仓管理" class="admin-table" v-loading="page.loading.value" :data="page.rows.value" empty-text="暂无持仓，可新增标的">
         <el-table-column label="标的" min-width="170">
           <template #default="{ row }">
             <strong>{{ row.nameSnapshot }}</strong>
             <div class="portfolio-muted">{{ row.symbol }} · {{ assetName(row.assetType) }}</div>
           </template>
         </el-table-column>
-        <el-table-column prop="quantity" label="数量" width="90" />
+        <el-table-column prop="quantity" label="数量" width="90" align="right" />
         <el-table-column label="总成本（元）" align="right" min-width="145">
           <template #default="{ row }">{{ formatMoney(row.totalCost) }}</template>
         </el-table-column>
@@ -92,7 +95,7 @@ function reset() {
         <el-table-column label="最新记录日" min-width="125">
           <template #default="{ row }">{{ formatTradeDate(row.tradeDate) }}</template>
         </el-table-column>
-        <el-table-column label="操作" :width="canUpdate ? 170 : 100" fixed="right">
+        <el-table-column label="操作" :width="canUpdate ? 170 : 100" :fixed="!narrowTable && 'right'">
           <template #default="{ row }">
             <el-button link type="primary" @click="detail(row.id)">查看详情</el-button>
             <el-button v-if="canUpdate" link @click="record(row as PortfolioPosition)">记录</el-button>
@@ -104,7 +107,7 @@ function reset() {
           v-model:current-page="page.query.pageNum"
           :page-size="10"
           :total="page.total.value"
-          layout="total, prev, pager, next"
+          aria-label="持仓分页" :pager-count="5" layout="total, prev, pager, next" class="admin-pagination admin-pagination--simple"
           @current-change="page.load()"
         />
       </div>

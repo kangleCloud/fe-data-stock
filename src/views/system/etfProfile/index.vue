@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdminPagination from "@/components/admin/AdminPagination.vue";
+import { useMediaQuery } from "@vueuse/core";
 import { Refresh, Search } from "@element-plus/icons-vue";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -12,6 +14,8 @@ import { dataStatusLabels, formatAmount, formatPercent, formatPlainNumber } from
 import { etfProfileSource, etfProfileStatus } from "@/utils/etfProfile";
 import { formatShanghaiDateTime } from "@/utils/stockManagement";
 import "@/styles/stockData.css";
+
+const narrowTable = useMediaQuery("(width < 768px)");
 
 const route = useRoute();
 const auth = useAuthStore();
@@ -125,21 +129,20 @@ watch(() => route.query.symbol, (symbol) => {
 
 <template>
   <section class="management-page stock-admin-page" aria-labelledby="etf-profile-title">
-    <header class="stock-page-heading"><div><h1 id="etf-profile-title" class="page-title">ETF 资料</h1><p class="page-description">同花顺基金基本资料及最近实际取得的资产类别占比报告。</p></div></header>
+    <header class="admin-page-heading"><div><h1 id="etf-profile-title" class="page-title">ETF 资料</h1><p class="page-description">同花顺基金基本资料及最近实际取得的资产类别占比报告。</p></div></header>
     <p class="stock-info">请求报告期为查询时指定的日期，资料同步时间与行情时间分别标注。</p>
-    <div class="page-panel stock-filter-panel">
-      <el-form class="stock-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
-        <el-form-item label="ETF 代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" @keyup.enter="search" /></el-form-item>
-        <el-form-item label="基金类型"><el-input v-model.trim="query.fundType" clearable placeholder="输入类型" @keyup.enter="search" /></el-form-item>
-        <el-form-item label="跟踪指数代码"><el-input v-model.trim="query.trackingIndexCode" clearable placeholder="已核实代码" @keyup.enter="search" /></el-form-item>
-        <el-form-item class="stock-filter-actions"><el-button type="primary" :icon="Search" @click="search">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
+    <div class="page-panel admin-list-panel">
+      <el-form class="admin-filter-form" :model="query" inline label-position="top" @submit.prevent="search">
+        <el-form-item label="ETF 代码或名称"><el-input v-model.trim="query.keyword" clearable placeholder="输入代码或名称" /></el-form-item>
+        <el-form-item label="基金类型"><el-input v-model.trim="query.fundType" clearable placeholder="输入类型" /></el-form-item>
+        <el-form-item label="跟踪指数代码"><el-input v-model.trim="query.trackingIndexCode" clearable placeholder="已核实代码" /></el-form-item>
+        <el-form-item class="admin-filter-actions"><el-button type="primary" :icon="Search" native-type="submit">查询</el-button><el-button :icon="Refresh" @click="reset">重置</el-button></el-form-item>
       </el-form>
     </div>
-    <div class="page-panel stock-table-panel">
-      <div class="stock-table-toolbar"><div><strong>已同步 ETF 资料</strong><span>共 {{ total }} 条</span></div></div>
+    <div class="page-panel admin-list-panel">
       <p v-if="error" class="stock-error" role="alert">{{ error }}</p>
-      <el-table v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的 ETF 资料">
-        <el-table-column label="ETF" min-width="180" fixed="left"><template #default="{ row }"><div class="stock-symbol-cell"><strong>{{ row.name }}</strong><small>{{ row.symbol }}</small></div></template></el-table-column>
+      <el-table class="admin-table" flexible scrollbar-always-on :scrollbar-tabindex="0" role="region" aria-label="ETF 资料" v-loading="loading" :data="rows" row-key="symbol" stripe empty-text="暂无符合条件的 ETF 资料">
+        <el-table-column label="ETF" min-width="180" :fixed="!narrowTable && 'left'"><template #default="{ row }"><div class="stock-symbol-cell"><strong>{{ row.name }}</strong><small>{{ row.symbol }}</small></div></template></el-table-column>
         <el-table-column prop="market" label="市场" width="85" />
         <el-table-column label="基金类型" min-width="120"><template #default="{ row }">{{ row.fundType || "—" }}</template></el-table-column>
         <el-table-column label="跟踪指数" min-width="170"><template #default="{ row }">{{ row.trackingIndexName || row.trackingIndexCode || "暂无可靠数据" }}</template></el-table-column>
@@ -149,9 +152,9 @@ watch(() => route.query.symbol, (symbol) => {
         <el-table-column label="资料采集日期" min-width="125"><template #default="{ row }">{{ row.updatedAt?.slice(0, 10) || "—" }}</template></el-table-column>
         <el-table-column label="资料状态" min-width="155"><template #default="{ row }">{{ etfProfileStatus(row as EtfProfileRow) }}</template></el-table-column>
         <el-table-column label="最近同步" min-width="165"><template #default="{ row }">{{ formatShanghaiDateTime(row.updatedAt) }}</template></el-table-column>
-        <el-table-column label="操作" width="95" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row.symbol)">查看详情</el-button></template></el-table-column>
+        <el-table-column label="操作" width="95" :fixed="!narrowTable && 'right'"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row.symbol)">查看详情</el-button></template></el-table-column>
       </el-table>
-      <div class="pagination-bar"><el-pagination v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" :total="total" :page-sizes="[10, 20, 50, 100]" layout="total, sizes, prev, pager, next, jumper" @change="load" /></div>
+      <AdminPagination label="ETF 资料分页" v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" :total="total" @change="load" />
     </div>
     <el-drawer v-model="detailOpen" title="ETF 资料详情" size="min(680px, 94vw)">
       <p v-if="detailError" class="stock-error" role="alert">{{ detailError }}</p>

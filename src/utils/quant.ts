@@ -1,5 +1,5 @@
 import { getQuantRows } from "@/api/quant";
-import type { QuantDates, QuantDraft, QuantJob, QuantJobKind, QuantJobStatus, QuantManualJobKind, QuantRecord, QuantSection, QuantStrategy, QuantTailComparisonGroup, QuantTailComparisonStatus, QuantTailDecision, QuantTailMarketStatus, QuantTailPattern } from "@/types/quant";
+import type { QuantDates, QuantDraft, QuantJob, QuantJobKind, QuantJobStatus, QuantManualJobKind, QuantRecord, QuantSection, QuantStrategy, QuantTailComparisonGroup, QuantTailComparisonStatus, QuantTailDecision, QuantTailMarketStatus, QuantTailPattern, QuantTailPhase } from "@/types/quant";
 
 export const QUANT_KINDS: Record<QuantJobKind, string> = {
   COLLECT: "行情采集", RESEARCH: "盘后排名", TAIL_RESEARCH: "尾盘联合研究", BACKTEST: "策略回测", AI_ANALYSIS: "DeepSeek 解读",
@@ -9,6 +9,10 @@ export const QUANT_MANUAL_KINDS = ["COLLECT", "RESEARCH", "BACKTEST", "AI_ANALYS
 
 export const QUANT_TAIL_MARKET_LABELS: Record<QuantTailMarketStatus, string> = {
   READY: "可评估", WEAK: "市场偏弱，等待", UNVERIFIED: "市场证据待核验",
+};
+
+export const QUANT_TAIL_PHASE_LABELS: Record<QuantTailPhase, string> = {
+  INDUSTRY: "准备行业证据", WAIT_RESEARCH: "等待原短期排名", STOCK_MINUTES: "验证个股分钟行情", WAIT_PUBLISH: "等待定时发布", PUBLISHED: "已发布",
 };
 
 export const QUANT_TAIL_DECISION_LABELS: Record<QuantTailDecision, string> = {
