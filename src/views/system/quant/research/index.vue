@@ -333,8 +333,8 @@ function keepResearchSelection(job: QuantJob, explicit: boolean): void {
 
 function replay(): void {
   const job = detail.value;
-  if (!job || job.status !== "SUCCEEDED" || !(job.kind === "RESEARCH" || job.kind === "TAIL_RESEARCH" || job.kind === "BACKTEST")
-    || isOvernightDailyBacktest(job) || job.result?.replayable !== true) return;
+  if (!job || job.status !== "SUCCEEDED" || (job.kind !== "RESEARCH" && job.kind !== "TAIL_RESEARCH")
+    || job.result?.replayable !== true) return;
   void submit({ kind: job.kind, parameters: { replayJobId: job.jobId } });
 }
 

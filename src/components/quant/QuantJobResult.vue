@@ -265,8 +265,8 @@ const eligibleForAi = computed(() => {
   if (props.job.kind === "COLLECT") return Number(result.value.rowCount) > 0;
   return props.job.kind === "BACKTEST";
 });
-const replayKind = computed(() => !isOvernightDaily.value && props.job.status === "SUCCEEDED"
-  && (props.job.kind === "RESEARCH" || props.job.kind === "TAIL_RESEARCH" || props.job.kind === "BACKTEST"));
+const replayKind = computed(() => props.job.status === "SUCCEEDED"
+  && (props.job.kind === "RESEARCH" || props.job.kind === "TAIL_RESEARCH"));
 const replayAvailable = computed(() => props.canRun && replayKind.value && result.value?.replayable === true);
 const replayExpired = computed(() => replayKind.value && result.value?.replayable === false);
 

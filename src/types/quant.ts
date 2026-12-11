@@ -15,15 +15,13 @@ export interface QuantDates {
   endDate: string;
 }
 
-export interface QuantCost {
+export interface QuantOvernightDailyCost {
   buyCommission: number;
   sellCommission: number;
   sellTax: number;
-  slippage: number;
+  slippagePerShare: number;
   minCommission: number;
 }
-
-export type QuantOvernightDailyCost = Omit<QuantCost, "slippage"> & { slippagePerShare: number };
 
 export interface QuantOvernightDailyParameters {
   mode: "overnightDaily";
@@ -47,24 +45,13 @@ export interface QuantParameters {
     period?: QuantMinutePeriod;
   } | { dataType: "FUNDAMENTALS"; assetType: "STOCK"; symbol: string };
   RESEARCH: { asOf: string; strategy?: QuantStrategy; assetType?: "STOCK" };
-  BACKTEST: {
-    mode?: never;
-    assetType: "STOCK";
-    group: "MAIN";
-    strategy: QuantStrategy;
-    sampleIn: QuantDates;
-    validation: QuantDates;
-    sampleOut: QuantDates;
-    costs: QuantCost;
-    sourceJobId?: string;
-    symbols?: string[];
-  } | QuantOvernightDailyParameters;
+  BACKTEST: QuantOvernightDailyParameters;
   AI_ANALYSIS: { resultJobId: string; symbol?: string; strategy?: QuantStrategy };
 }
 
 export type QuantDraft = { [K in QuantManualJobKind]: { kind: K; parameters: QuantParameters[K] } }[QuantManualJobKind];
 export interface QuantReplayDraft {
-  kind: "RESEARCH" | "TAIL_RESEARCH" | "BACKTEST";
+  kind: "RESEARCH" | "TAIL_RESEARCH";
   parameters: { replayJobId: string };
 }
 
@@ -287,23 +274,6 @@ export interface QuantFundamentalsCollection {
   pending?: boolean;
   job?: QuantJob;
   error?: string;
-}
-
-export interface QuantBacktestOption {
-  symbol: string;
-  assetType: "STOCK";
-  group: "MAIN";
-  benchmark: string;
-  startDate: string;
-  endDate: string;
-}
-
-export interface QuantBacktestOptionsQuery extends PageQuery {
-  assetType: "STOCK";
-  group: "MAIN";
-  startDate: string;
-  endDate: string;
-  keyword?: string;
 }
 
 export type QuantAuditStatus = "COVERED" | "EXEMPT" | "GAP" | "UNVERIFIED" | "RISK";

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 
-import { getQuantBacktestOptions, getQuantJobs } from "@/api/quant";
-import type { QuantBacktestOption, QuantCollectMode, QuantCost, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantJob, QuantManualJobKind, QuantMinutePeriod, QuantOvernightDailyCost, QuantStrategy } from "@/types/quant";
+import type { QuantCollectMode, QuantDailyAsset, QuantDates, QuantDataType, QuantDraft, QuantManualJobKind, QuantMinutePeriod, QuantOvernightDailyCost, QuantStrategy } from "@/types/quant";
 import { latestResearchDate, QUANT_KINDS, QUANT_MANUAL_KINDS, QUANT_MINUTE_PERIODS, QUANT_STRATEGIES, shanghaiDate, validateQuantDraft } from "@/utils/quant";
 
 const props = defineProps<{
@@ -35,155 +34,19 @@ function isAfterLastClosedDay(day: Date): boolean {
 }
 
 const research = reactive({ asOf: props.initialResearchDate ?? lastClosedDate, strategy: "" as QuantStrategy | "" });
-const backtest = reactive({
-  mode: "formal" as "formal" | "overnightDaily",
-  strategy: "short" as QuantStrategy,
-  source: "job" as "job" | "symbols",
-  sourceJobId: "",
-  symbols: [] as string[],
-  sampleIn: { startDate: "", endDate: "" },
-  validation: { startDate: "", endDate: "" },
-  sampleOut: { startDate: "", endDate: "" },
-});
 const overnightRange = reactive<QuantDates>({ startDate: "", endDate: "" });
-const overnightMode = computed(() => backtest.mode === "overnightDaily");
 const ai = reactive({ resultJobId: props.sourceJobId ?? "", symbol: props.sourceSymbol ?? "" });
 const aiStrategy = computed(() => ai.symbol.trim() ? props.sourceStrategy : undefined);
-type CostKey = keyof (QuantCost & QuantOvernightDailyCost);
+type CostKey = keyof QuantOvernightDailyCost;
 const costs = reactive<Record<CostKey, string>>({
-  buyCommission: "", sellCommission: "", sellTax: "", slippage: "", slippagePerShare: "", minCommission: "",
+  buyCommission: "0.0001", sellCommission: "0.0001", sellTax: "0.0005", slippagePerShare: "0.01", minCommission: "0",
 });
-const overnightCosts = reactive<Record<CostKey, string>>({
-  buyCommission: "0.0001", sellCommission: "0.0001", sellTax: "0.0005", slippage: "", slippagePerShare: "0.01", minCommission: "0",
-});
-const visibleCosts = computed(() => overnightMode.value ? overnightCosts : costs);
-const costFields = computed<[CostKey, string][]>(() => [
+const costFields: [CostKey, string][] = [
   ["buyCommission", "买入佣金费率"], ["sellCommission", "卖出佣金费率"], ["sellTax", "卖出税率"],
-  overnightMode.value ? ["slippagePerShare", "滑点（元/股）"] : ["slippage", "滑点"], ["minCommission", "最低佣金（元）"],
-]);
-const ranges: ["sampleIn" | "validation" | "sampleOut", string][] = [
-  ["sampleIn", "样本内"], ["validation", "验证"], ["sampleOut", "样本外"],
+  ["slippagePerShare", "滑点（元/股）"], ["minCommission", "最低佣金（元）"],
 ];
 const error = ref("");
 const errorText = ref<HTMLElement>();
-
-const SOURCE_PAGE_SIZE = 20;
-const researchJobs = ref<QuantJob[]>([]);
-const researchJobsBusy = ref(false);
-const researchJobsError = ref(false);
-const researchPage = ref(1);
-const researchTotal = ref(0);
-let researchVersion = 0;
-
-const symbolOptions = ref<QuantBacktestOption[]>([]);
-const symbolsBusy = ref(false);
-const symbolsError = ref(false);
-const symbolPage = ref(1);
-const symbolTotal = ref(0);
-const symbolKeyword = ref("");
-let symbolVersion = 0;
-
-const canQuerySymbols = computed(() => Boolean(backtest.sampleIn.startDate && backtest.sampleOut.endDate)
-  && backtest.sampleIn.startDate <= backtest.sampleOut.endDate);
-const canQueryResearchJobs = computed(() => Boolean(backtest.sampleIn.startDate));
-
-function researchScopeMatches(job: QuantJob): boolean {
-  const result = job.result;
-  const revision = result?.universeRevisionId;
-  return job.kind === "RESEARCH" && job.status === "SUCCEEDED" && typeof result?.asOf === "string"
-    && result.asOf < backtest.sampleIn.startDate
-    && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0
-    && result.assetType === "STOCK" && result.group === "MAIN";
-}
-
-function jobLabel(job: QuantJob): string {
-  return `${job.result?.asOf}${job.result?.recomputedAfterBackfill === true ? " · 补采后重算" : ""}`;
-}
-
-async function loadResearchJobs(): Promise<void> {
-  if (!canQueryResearchJobs.value) return;
-  const version = ++researchVersion;
-  researchJobs.value = [];
-  researchJobsBusy.value = true;
-  researchJobsError.value = false;
-  try {
-    const result = await getQuantJobs({ kind: "RESEARCH", status: "SUCCEEDED", pageNum: researchPage.value, pageSize: SOURCE_PAGE_SIZE });
-    if (version !== researchVersion) return;
-    researchJobs.value = result.list.filter(researchScopeMatches);
-    researchTotal.value = result.total;
-  } catch {
-    if (version === researchVersion) researchJobsError.value = true;
-  } finally {
-    if (version === researchVersion) researchJobsBusy.value = false;
-  }
-}
-
-function changeResearchPage(page: number): void {
-  if (page === researchPage.value) return;
-  researchPage.value = page;
-  void loadResearchJobs();
-}
-
-async function loadSymbols(): Promise<void> {
-  if (!canQuerySymbols.value) return;
-  const version = ++symbolVersion;
-  symbolOptions.value = [];
-  symbolsBusy.value = true;
-  symbolsError.value = false;
-  try {
-    const result = await getQuantBacktestOptions({
-      assetType: "STOCK",
-      group: "MAIN",
-      startDate: backtest.sampleIn.startDate,
-      endDate: backtest.sampleOut.endDate,
-      ...(symbolKeyword.value.trim() ? { keyword: symbolKeyword.value.trim() } : {}),
-      pageNum: symbolPage.value,
-      pageSize: SOURCE_PAGE_SIZE,
-    });
-    if (version !== symbolVersion) return;
-    symbolOptions.value = result.list;
-    symbolTotal.value = result.total;
-  } catch {
-    if (version === symbolVersion) symbolsError.value = true;
-  } finally {
-    if (version === symbolVersion) symbolsBusy.value = false;
-  }
-}
-
-function changeSymbolPage(page: number): void {
-  if (page === symbolPage.value) return;
-  symbolPage.value = page;
-  void loadSymbols();
-}
-
-function symbolOptionLabel(option: QuantBacktestOption): string {
-  return [option.symbol, option.benchmark ? `基准 ${option.benchmark}` : "", option.startDate && option.endDate ? `${option.startDate} ~ ${option.endDate}` : ""]
-    .filter(Boolean).join(" · ");
-}
-
-function symbolGapNote(option: QuantBacktestOption): string {
-  if (!backtest.sampleIn.startDate || !backtest.sampleOut.endDate) return "";
-  if (option.startDate > backtest.sampleIn.startDate || option.endDate < backtest.sampleOut.endDate) return "覆盖不完整";
-  return "";
-}
-
-function clearSymbolOptions(): void {
-  ++symbolVersion;
-  symbolsBusy.value = false;
-  symbolsError.value = false;
-  symbolOptions.value = [];
-  symbolTotal.value = 0;
-  symbolPage.value = 1;
-}
-
-function clearResearchJobs(): void {
-  ++researchVersion;
-  researchJobsBusy.value = false;
-  researchJobsError.value = false;
-  researchJobs.value = [];
-  researchTotal.value = 0;
-  researchPage.value = 1;
-}
 
 watch(() => [props.initialKind, props.sourceJobId, props.sourceSymbol] as const, ([initialKind, sourceJobId, sourceSymbol]) => {
   kind.value = initialKind;
@@ -191,37 +54,17 @@ watch(() => [props.initialKind, props.sourceJobId, props.sourceSymbol] as const,
   error.value = "";
   ai.symbol = sourceSymbol ?? "";
 });
-watch(() => [kind.value, backtest.mode], () => { error.value = ""; });
-watch(() => [kind.value, backtest.mode, backtest.source, backtest.sampleIn.startDate] as const, ([currentKind, mode, source]) => {
-  clearResearchJobs();
-  if (currentKind === "BACKTEST" && mode === "formal" && source === "job") void loadResearchJobs();
-}, { immediate: true });
-watch(() => backtest.sampleIn.startDate, () => { backtest.sourceJobId = ""; });
-watch(() => [backtest.sampleIn.startDate, backtest.sampleOut.endDate] as const, () => {
-  backtest.symbols = [];
-});
-watch(() => [kind.value, backtest.mode, backtest.source, backtest.sampleIn.startDate, backtest.sampleOut.endDate, symbolKeyword.value] as const,
-  ([currentKind, mode, source]) => {
-    clearSymbolOptions();
-    if (currentKind === "BACKTEST" && mode === "formal" && source === "symbols") void loadSymbols();
-  });
-onUnmounted(() => {
-  ++researchVersion;
-  ++symbolVersion;
-});
-
-function rangeOf(range: QuantDates): QuantDates {
-  return { startDate: range.startDate, endDate: range.endDate };
-}
+watch(kind, () => { error.value = ""; });
 
 function readCost(input: string): number {
   return input.trim() ? Number(input) : Number.NaN;
 }
 
-function readBaseCosts(state: Record<CostKey, string>): Omit<QuantCost, "slippage"> {
+function readCosts(): QuantOvernightDailyCost {
   return {
-    buyCommission: readCost(state.buyCommission), sellCommission: readCost(state.sellCommission),
-    sellTax: readCost(state.sellTax), minCommission: readCost(state.minCommission),
+    buyCommission: readCost(costs.buyCommission), sellCommission: readCost(costs.sellCommission),
+    sellTax: readCost(costs.sellTax), minCommission: readCost(costs.minCommission),
+    slippagePerShare: readCost(costs.slippagePerShare),
   };
 }
 
@@ -251,23 +94,11 @@ function buildDraft(): QuantDraft {
       ...(research.strategy ? { strategy: research.strategy } : {}),
       assetType: "STOCK",
     } };
-    case "BACKTEST":
-      if (overnightMode.value) return { kind: "BACKTEST", parameters: {
-        mode: "overnightDaily", assetType: "STOCK", group: "MAIN", strategy: "short",
-        dateRange: rangeOf(overnightRange),
-        costs: { ...readBaseCosts(overnightCosts), slippagePerShare: readCost(overnightCosts.slippagePerShare) },
-      } };
-      return { kind: "BACKTEST", parameters: {
-        assetType: "STOCK",
-        group: "MAIN",
-        strategy: backtest.strategy,
-        sampleIn: rangeOf(backtest.sampleIn),
-        validation: rangeOf(backtest.validation),
-        sampleOut: rangeOf(backtest.sampleOut),
-        costs: { ...readBaseCosts(costs), slippage: readCost(costs.slippage) },
-        ...(backtest.source === "job" && backtest.sourceJobId ? { sourceJobId: backtest.sourceJobId } : {}),
-        ...(backtest.source === "symbols" && backtest.symbols.length ? { symbols: [...backtest.symbols] } : {}),
-      } };
+    case "BACKTEST": return { kind: "BACKTEST", parameters: {
+      mode: "overnightDaily", assetType: "STOCK", group: "MAIN", strategy: "short",
+      dateRange: { ...overnightRange },
+      costs: readCosts(),
+    } };
     case "AI_ANALYSIS": return { kind: "AI_ANALYSIS", parameters: {
       resultJobId: ai.resultJobId.trim(),
       ...(ai.symbol.trim() ? { symbol: ai.symbol.trim().toLowerCase() } : {}),
@@ -363,94 +194,21 @@ async function submit() {
 
       <template v-else-if="kind === 'BACKTEST'">
         <fieldset class="quant-form-group">
-          <legend>回测模式</legend>
-          <el-radio-group v-model="backtest.mode" size="large" :disabled="busy" aria-label="回测模式">
-            <el-radio-button value="formal">三段式回测</el-radio-button>
-            <el-radio-button value="overnightDaily">单区间日线模拟</el-radio-button>
-          </el-radio-group>
-        </fieldset>
-        <fieldset v-if="overnightMode" class="quant-form-group">
           <legend>回测区间</legend>
-          <p class="quant-form-hint">短期 · 1–5 日，使用区间内已归档的全部短期入选候选。T+1 回踩确认买入，T+2 卖出。成交价由日线模拟。</p>
+          <p class="quant-form-hint">使用已归档的短期入选候选。T 为盘后信号日，T+1 回踩确认后模拟买入，T+2 模拟卖出，日期按交易日顺延。</p>
           <div class="quant-form-grid">
             <label class="quant-field"><span>开始日期</span><el-date-picker id="quant-overnight-start-date" v-model="overnightRange.startDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" :disabled-date="isAfterLastClosedDay" aria-label="回测开始日期" value-on-clear="" /></label>
             <label class="quant-field"><span>结束日期</span><el-date-picker id="quant-overnight-end-date" v-model="overnightRange.endDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" :disabled-date="isAfterLastClosedDay" aria-label="回测结束日期" value-on-clear="" /></label>
           </div>
         </fieldset>
-        <template v-else>
-          <div class="quant-form-grid">
-            <div class="quant-field">
-              <label for="quant-job-strategy">策略</label>
-              <el-select size="large" id="quant-job-strategy" v-model="backtest.strategy" :disabled="busy" aria-label="策略">
-                <el-option v-for="(label, key) in QUANT_STRATEGIES" :key="key" :value="key" :label="label" />
-              </el-select>
-            </div>
-          </div>
-          <fieldset v-for="[key, label] in ranges" :key="key" class="quant-form-group">
-            <legend>{{ label }}</legend>
-            <div class="quant-form-grid">
-              <label class="quant-field"><span>开始日期</span><el-date-picker :id="`quant-${key}-start-date`" v-model="backtest[key].startDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" aria-label="开始日期" value-on-clear="" /></label>
-              <label class="quant-field"><span>结束日期</span><el-date-picker :id="`quant-${key}-end-date`" v-model="backtest[key].endDate" size="large" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" :disabled="busy" aria-label="结束日期" value-on-clear="" /></label>
-            </div>
-          </fieldset>
-        </template>
         <fieldset class="quant-form-group">
           <legend>交易成本</legend>
-          <p class="quant-form-hint">{{ overnightMode ? "默认万一免五。费率 0.0001 表示 0.01%，滑点按每股金额填写。" : "按小数填写费率，例如 0.001 表示 0.1%。" }}</p>
+          <p class="quant-form-hint">默认万一免五。费率 0.0001 表示 0.01%，滑点按每股金额填写。</p>
           <div class="quant-form-grid">
             <label v-for="[key, label] in costFields" :key="key" class="quant-field">
-              <span>{{ label }}</span><el-input v-model.trim="visibleCosts[key]" size="large" inputmode="decimal" :disabled="busy" :aria-label="label" />
+              <span>{{ label }}</span><el-input v-model.trim="costs[key]" size="large" inputmode="decimal" :disabled="busy" :aria-label="label" />
             </label>
           </div>
-        </fieldset>
-        <fieldset v-if="!overnightMode" class="quant-form-group">
-          <legend>回测来源</legend>
-          <el-radio-group v-model="backtest.source" class="quant-source-toggle" :disabled="busy" aria-label="回测来源">
-            <el-radio-button value="job">研究任务</el-radio-button>
-            <el-radio-button value="symbols">自定义标的</el-radio-button>
-          </el-radio-group>
-          <template v-if="backtest.source === 'job'">
-            <p v-if="researchJobsError" class="quant-form-error" role="alert">已完成研究任务读取失败 <el-button text @click="loadResearchJobs">重试</el-button></p>
-            <div v-else class="quant-source-list" :aria-busy="researchJobsBusy">
-              <el-radio-group v-if="researchJobs.length" v-model="backtest.sourceJobId" class="quant-source-list" :disabled="busy" aria-label="选择研究任务">
-                <el-radio v-for="job in researchJobs" :key="job.jobId" class="quant-source-option" :value="job.jobId">
-                  {{ jobLabel(job) }}
-                </el-radio>
-              </el-radio-group>
-              <p v-if="!researchJobs.length && !researchJobsBusy" class="quant-form-hint" role="status">
-                {{ canQueryResearchJobs ? "本页没有早于样本内开始日期的合格研究任务。" : "请先填写样本内开始日期。" }}
-              </p>
-              <p v-if="researchJobsBusy" class="quant-form-hint" role="status">正在读取已完成研究任务…</p>
-            </div>
-            <div v-if="researchTotal > SOURCE_PAGE_SIZE" class="quant-source-pagination">
-              <el-button :disabled="researchPage <= 1" @click="changeResearchPage(researchPage - 1)">上一页</el-button>
-              <span>第 {{ researchPage }} 页</span>
-              <el-button :disabled="researchPage * SOURCE_PAGE_SIZE >= researchTotal" @click="changeResearchPage(researchPage + 1)">下一页</el-button>
-            </div>
-          </template>
-          <template v-else>
-            <label class="quant-field">
-              <span>搜索标的</span>
-              <el-input v-model.trim="symbolKeyword" size="large" placeholder="证券代码" aria-label="搜索标的" :disabled="busy || !canQuerySymbols" />
-            </label>
-            <p v-if="!canQuerySymbols" class="quant-form-hint" role="status">请先填写有效的样本内开始日期和样本外结束日期。</p>
-            <p v-if="backtest.symbols.length" class="quant-form-hint" role="status">已选 {{ backtest.symbols.length }} 只标的</p>
-            <p v-if="canQuerySymbols && symbolsError" class="quant-form-error" role="alert">标的列表读取失败 <el-button text @click="loadSymbols">重试</el-button></p>
-            <div v-else-if="canQuerySymbols" class="quant-source-list" :aria-busy="symbolsBusy">
-              <el-checkbox-group v-if="symbolOptions.length" v-model="backtest.symbols" class="quant-source-list" :disabled="busy" aria-label="选择证券">
-                <el-checkbox v-for="option in symbolOptions" :key="option.symbol" class="quant-source-option" :value="option.symbol">
-                  <span class="quant-source-option-main">{{ symbolOptionLabel(option) }}<span v-if="symbolGapNote(option)" class="quant-source-option-gap">{{ symbolGapNote(option) }}</span></span>
-                </el-checkbox>
-              </el-checkbox-group>
-              <p v-if="!symbolOptions.length && !symbolsBusy" class="quant-form-hint" role="status">未发现符合条件的标的。</p>
-              <p v-if="symbolsBusy" class="quant-form-hint" role="status">正在读取标的…</p>
-            </div>
-            <div v-if="symbolTotal > SOURCE_PAGE_SIZE" class="quant-source-pagination">
-              <el-button :disabled="symbolPage <= 1" @click="changeSymbolPage(symbolPage - 1)">上一页</el-button>
-              <span>第 {{ symbolPage }} 页</span>
-              <el-button :disabled="symbolPage * SOURCE_PAGE_SIZE >= symbolTotal" @click="changeSymbolPage(symbolPage + 1)">下一页</el-button>
-            </div>
-          </template>
         </fieldset>
       </template>
 
@@ -480,13 +238,5 @@ async function submit() {
 .quant-research-date-hint { grid-column: 1 / -1; }
 .quant-form-group .quant-form-hint { margin-bottom: 8px; }
 .quant-form-error { margin: 0; color: var(--color-danger); font-size: 14px; }
-.quant-source-toggle { margin-bottom: 10px; }
-.quant-source-list { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
-.quant-source-option { display: flex; height: auto; min-height: 36px; margin-right: 0; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-subtle); font-size: 13px; cursor: pointer; }
-.quant-source-option:hover { border-color: var(--color-primary); }
-.quant-source-option > :deep(.el-radio__label), .quant-source-option > :deep(.el-checkbox__label) { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.quant-source-option-main { min-width: 0; overflow-wrap: anywhere; }
-.quant-source-option-gap { margin-left: 8px; color: var(--color-warning, var(--color-text-secondary)); font-size: 12px; }
-.quant-source-pagination { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; color: var(--color-text-secondary); }
 @media (max-width: 480px) { .quant-form-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

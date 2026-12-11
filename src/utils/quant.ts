@@ -211,26 +211,11 @@ export function validateQuantDraft(draft: QuantDraft): string {
       if (draft.parameters.asOf > latestResearchDate()) return "请选择已收盘的研究日期（北京时间）";
       return "";
     case "BACKTEST": {
-      if (draft.parameters.mode === "overnightDaily") {
-        const { dateRange, costs } = draft.parameters;
-        if (!validRange(dateRange)) return "请选择有效的回测起止日期";
-        if (dateRange.endDate > latestResearchDate()) return "请选择已收盘的回测日期（北京时间）";
-        if (Object.values(costs).some((value) => !Number.isFinite(value) || value < 0)) return "请填写全部非负交易成本";
-        if ([costs.buyCommission, costs.sellCommission, costs.sellTax].some((rate) => rate >= 1)) return "费率须小于 100%";
-        return "";
-      }
-      const { sampleIn, validation, sampleOut, costs, sourceJobId, symbols } = draft.parameters;
-      if (![sampleIn, validation, sampleOut].every(validRange)) return "请填写每个回测区间的起止日期";
-      if (sampleIn.endDate >= validation.startDate || validation.endDate >= sampleOut.startDate) return "样本内、验证、样本外区间须按时间递进且互不重叠";
-      const hasSourceJob = Boolean(sourceJobId);
-      const hasSymbols = Array.isArray(symbols) && symbols.length > 0;
-      if (hasSourceJob === hasSymbols) {
-        return hasSourceJob ? "回测来源只能选择研究任务或自定义标的之一" : "请选择研究任务或自定义标的";
-      }
+      const { dateRange, costs } = draft.parameters;
+      if (!validRange(dateRange)) return "请选择有效的回测起止日期";
+      if (dateRange.endDate > latestResearchDate()) return "请选择已收盘的回测日期（北京时间）";
       if (Object.values(costs).some((value) => !Number.isFinite(value) || value < 0)) return "请填写全部非负交易成本";
-      if (costs.buyCommission >= 1 || costs.sellCommission >= 1 || costs.sellTax >= 1 || costs.slippage >= 1) {
-        return "费率和滑点须小于 100%";
-      }
+      if ([costs.buyCommission, costs.sellCommission, costs.sellTax].some((rate) => rate >= 1)) return "费率须小于 100%";
       return "";
     }
     case "AI_ANALYSIS":
