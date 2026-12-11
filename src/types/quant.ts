@@ -106,6 +106,14 @@ export interface QuantTailProgress extends QuantRecord {
   stockTotal?: number;
 }
 
+export interface QuantTailMinuteCoverage extends QuantRecord {
+  reconciledCount: number;
+  missingAnchorCount: number;
+  missingContinuousCount: number;
+  missingCloseCount: number;
+  unverifiedIntradayCount: number;
+}
+
 export interface QuantTailResearchResult extends QuantRecord {
   sourceJobId?: string | null;
   asOf: string;
@@ -124,7 +132,10 @@ export interface QuantTailResearchResult extends QuantRecord {
   downCount?: number;
   unknownCount?: number;
   selectedCount?: number;
+  unverifiedCount?: number;
+  minuteCoverage?: QuantTailMinuteCoverage;
   reasons?: string[];
+  nonMinuteReasons?: string[];
   recomputedFromJobId?: string;
   repairedFromJobId?: string;
   repairable?: boolean;

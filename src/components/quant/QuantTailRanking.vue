@@ -14,6 +14,7 @@ const props = defineProps<{ sourceJobId?: string; researchDate?: string; revisio
 const emit = defineEmits<{ availability: [linked: boolean] }>();
 
 const PAGE_SIZE = 20;
+const ARCHIVE_PAGE_SIZE = 10;
 const integer = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 4 });
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
@@ -25,6 +26,7 @@ const qualityLabels: Record<string, string> = { AVAILABLE: "可用", LIMITED: "�
 type RecomputeMode = "repair" | "upgrade";
 
 const job = shallowRef<QuantTailResearchJob>();
+const latestUnshownJob = shallowRef<QuantTailResearchJob>();
 const jobBusy = ref(false);
 const jobError = ref("");
 const rows = shallowRef<QuantTailCandidate[]>([]);
@@ -48,6 +50,7 @@ let jobVersion = 0;
 let rowsVersion = 0;
 let comparisonVersion = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
+let archiveLookupJobId: string | undefined;
 let recomputeRequest: { originalId: string; mode: RecomputeMode; requestId: string } | undefined;
 
 const result = computed(() => job.value?.result);
@@ -60,10 +63,35 @@ const recomputeMode = computed<RecomputeMode | undefined>(() => {
   return undefined;
 });
 const shownResearchDate = computed(() => result.value?.asOf || job.value?.researchDate);
+const latestUnshownDate = computed(() => latestUnshownJob.value?.result?.asOf || latestUnshownJob.value?.researchDate);
+const latestUnshownStatus = computed(() => {
+  const latest = latestUnshownJob.value;
+  if (!latest) return "";
+  if (latest.status === "SUCCEEDED" && latest.quality === "UNAVAILABLE") return "数据不可用";
+  const phase = latest.result?.phase;
+  return [QUANT_STATUSES[latest.status], active(latest) && phase ? QUANT_TAIL_PHASE_LABELS[phase] : ""]
+    .filter(Boolean).join(" · ");
+});
 const emptyMessage = computed(() => props.sourceJobId ? "所选研究批次暂无尾盘联合研究。"
   : props.researchDate ? "所选交易日暂无尾盘联合研究。" : "暂无尾盘联合研究任务。");
 const marketLabel = computed(() => result.value?.marketStatus ? QUANT_TAIL_MARKET_LABELS[result.value.marketStatus] : "—");
 const reasons = computed(() => Array.from(new Set(result.value?.reasons ?? [])));
+const minuteCoverage = computed(() => result.value?.minuteCoverage);
+const minuteGapNote = computed(() => {
+  const coverage = minuteCoverage.value;
+  if (!coverage) return "";
+  const gaps = [
+    { label: "14:30 锚点缺失", count: coverage.missingAnchorCount },
+    { label: "14:31–14:57 连续竞价缺口", count: coverage.missingContinuousCount },
+    { label: "15:00 收盘缺失", count: coverage.missingCloseCount },
+    { label: "盘中量额待核验", count: coverage.unverifiedIntradayCount },
+  ];
+  if (!gaps.some(({ count }) => count > 0)) return "";
+  return gaps.map(({ label, count }) => `${label} ${number(count)} 只`).join(" · ");
+});
+const publishedReasons = computed(() => minuteCoverage.value && result.value?.nonMinuteReasons
+  ? Array.from(new Set(result.value.nonMinuteReasons)) : reasons.value);
+const showCoverageFallback = computed(() => job.value?.quality === "LIMITED" && !publishedReasons.value.length && !minuteGapNote.value);
 const phaseLabel = computed(() => result.value?.phase ? QUANT_TAIL_PHASE_LABELS[result.value.phase] : "");
 const progress = computed(() => result.value?.progress);
 const nextTradeDate = computed(() => comparisons.value.find((row) => row.nextTradeDate)?.nextTradeDate);
@@ -94,6 +122,11 @@ function message(cause: unknown, fallback: string): string {
 
 function active(task?: QuantTailResearchJob): boolean {
   return task?.status === "QUEUED" || task?.status === "RUNNING";
+}
+
+function usableArchive(task?: QuantTailResearchJob): boolean {
+  return task?.kind === "TAIL_RESEARCH" && task.status === "SUCCEEDED"
+    && task.quality !== "UNAVAILABLE" && Boolean(task.result);
 }
 
 function resetResult(): void {
@@ -144,7 +177,17 @@ async function loadRepairSource(): Promise<void> {
   }
 }
 
-async function loadJob(): Promise<void> {
+async function findLatestArchive(signal: AbortSignal): Promise<QuantTailResearchJob | undefined> {
+  for (let pageNum = 1; !signal.aborted; pageNum++) {
+    const { list, total } = await getQuantJobs<QuantTailResearchJob>({
+      kind: "TAIL_RESEARCH", status: "SUCCEEDED", pageNum, pageSize: ARCHIVE_PAGE_SIZE,
+    }, signal);
+    const archived = list.find(usableArchive);
+    if (archived || !list.length || pageNum * ARCHIVE_PAGE_SIZE >= total) return archived;
+  }
+}
+
+async function loadJob(background = false): Promise<void> {
   const signal = batch?.signal;
   if (!signal || signal.aborted || jobBusy.value || recomputeSubmitting.value) return;
   const version = ++jobVersion;
@@ -157,6 +200,7 @@ async function loadJob(): Promise<void> {
     const latest = await getQuantJobs<QuantTailResearchJob>(query, signal);
     if (signal.aborted || version !== jobVersion) return;
     const child = latest.list.find((item) => item.kind === "TAIL_RESEARCH");
+    const unscoped = !query.sourceJobId && !query.researchDate;
     const archiveDate = query.researchDate || child?.result?.asOf || child?.researchDate;
     if (child && child.status !== "SUCCEEDED" && job.value?.jobId !== child.jobId
       && (!child.result?.phase || child.result.repairedFromJobId) && (query.sourceJobId || archiveDate)) {
@@ -167,12 +211,26 @@ async function loadJob(): Promise<void> {
           (item) => item.kind === "TAIL_RESEARCH" && item.status === "SUCCEEDED");
       if (signal.aborted || version !== jobVersion) return;
       if (archived && archived.jobId !== child.jobId) {
+        latestUnshownJob.value = undefined;
         showJob(archived);
         recomputeJob.value = child;
         return;
       }
     }
     recomputeJob.value = undefined;
+    if (unscoped && child && !usableArchive(child)) {
+      const current = job.value;
+      const archived = background && archiveLookupJobId === child.jobId
+        ? (usableArchive(current) ? current : undefined)
+        : await findLatestArchive(signal);
+      if (signal.aborted || version !== jobVersion) return;
+      archiveLookupJobId = child.jobId;
+      latestUnshownJob.value = archived ? child : undefined;
+      showJob(archived ?? child);
+      return;
+    }
+    archiveLookupJobId = undefined;
+    latestUnshownJob.value = undefined;
     showJob(child);
   } catch (cause) {
     if (!signal.aborted && version === jobVersion) jobError.value = message(cause, "尾盘联合任务读取失败");
@@ -285,6 +343,8 @@ watch([() => props.sourceJobId, () => props.researchDate], (_, __, onCleanup) =>
   batch = controller;
   onCleanup(() => controller.abort());
   job.value = undefined;
+  latestUnshownJob.value = undefined;
+  archiveLookupJobId = undefined;
   jobBusy.value = false;
   jobError.value = "";
   recomputeJob.value = undefined;
@@ -313,7 +373,7 @@ onMounted(() => {
   timer = setInterval(() => {
     if (document.hidden) return;
     if (recomputeInFlight.value) void pollRecompute();
-    else if (inFlight.value) void loadJob();
+    else if (inFlight.value || active(latestUnshownJob.value)) void loadJob(true);
   }, 5000);
 });
 onUnmounted(() => clearInterval(timer));
@@ -335,7 +395,13 @@ onUnmounted(() => clearInterval(timer));
         <span v-if="result?.evidenceCutoff">证据截止 <time :datetime="result.evidenceCutoff">{{ formatQuantTime(result.evidenceCutoff) }}</time></span>
         <span v-if="result?.repairEvidenceCutoff">补证截止 <time :datetime="result.repairEvidenceCutoff">{{ formatQuantTime(result.repairEvidenceCutoff) }}</time></span>
       </p>
-      <p v-if="jobError" role="alert" class="tail-warning">{{ jobError }} <el-button link type="primary" class="tail-action" @click="loadJob">重试</el-button></p>
+      <p v-if="latestUnshownJob" role="status" class="tail-schedule">
+        <span><time v-if="latestUnshownDate" :datetime="latestUnshownDate">{{ latestUnshownDate }}</time> 联合研究 · {{ latestUnshownStatus }}</span>
+        <span v-if="active(latestUnshownJob) && latestUnshownJob.result?.scheduledPublishAt">
+          计划发布 <time :datetime="latestUnshownJob.result.scheduledPublishAt">{{ formatQuantTime(latestUnshownJob.result.scheduledPublishAt) }}</time>
+        </span>
+      </p>
+      <p v-if="jobError" role="alert" class="tail-warning">{{ jobError }} <el-button link type="primary" class="tail-action" @click="loadJob()">重试</el-button></p>
       <p v-if="recomputeInFlight && recomputeJob" role="status">联合研究重算{{ QUANT_STATUSES[recomputeJob.status] }}</p>
       <p v-if="recomputeError || recomputeJob?.status === 'FAILED'" role="alert" class="tail-warning">{{ recomputeError || recomputeJob?.error || "联合研究重算失败" }}</p>
       <p v-if="!job && jobBusy" role="status">正在读取联合研究任务…</p>
@@ -357,12 +423,15 @@ onUnmounted(() => clearInterval(timer));
           <div><dt>主板上涨 / 下跌</dt><dd>{{ number(result?.upCount) }} / {{ number(result?.downCount) }}</dd></div>
           <div><dt>主板待核验</dt><dd>{{ number(result?.unknownCount) }}</dd></div>
           <div><dt>联合入选</dt><dd>{{ number(result?.selectedCount) }}</dd></div>
+          <div v-if="result?.unverifiedCount != null"><dt>联合待核验</dt><dd>{{ number(result.unverifiedCount) }}</dd></div>
         </dl>
-        <ul v-if="reasons.length || job.quality === 'LIMITED' || job.quality === 'UNAVAILABLE'" class="tail-warning" aria-label="联合研究数据说明">
-          <li v-if="job.quality === 'LIMITED'">数据覆盖受限。</li>
+        <ul v-if="publishedReasons.length || minuteGapNote || showCoverageFallback || job.quality === 'UNAVAILABLE'" class="tail-warning" aria-label="联合研究数据说明">
+          <li v-if="showCoverageFallback">数据覆盖受限。</li>
           <li v-if="job.quality === 'UNAVAILABLE'">联合研究数据不可用。</li>
-          <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
+          <li v-if="minuteGapNote">{{ minuteGapNote }}</li>
+          <li v-for="reason in publishedReasons" :key="reason">{{ reason }}</li>
         </ul>
+        <p v-if="minuteCoverage?.reconciledCount" class="tail-context">{{ number(minuteCoverage.reconciledCount) }} 只通过新浪 5/15 分钟量额对账，恢复尾盘判定。</p>
         <section v-if="result?.repairedFromJobId" class="tail-repair-summary" aria-label="补证重算前后对照" :aria-busy="repairSourceBusy">
           <h3>补证重算前后对照</h3>
           <dl class="tail-summary">
