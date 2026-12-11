@@ -19,6 +19,7 @@ const integer = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 4 });
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
 const signedPercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero" });
+const beijingMinute = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const referenceLabels: Record<QuantTailObservation, string> = {
   dailyReturn: "日涨幅", volumeRatio: "量比", turnoverRate: "换手率", floatMarketCap: "流通市值",
 };
@@ -80,18 +81,38 @@ const minuteCoverage = computed(() => result.value?.minuteCoverage);
 const minuteGapNote = computed(() => {
   const coverage = minuteCoverage.value;
   if (!coverage) return "";
+  const hasVerificationCounts = coverage.anchorFallbackCount != null || coverage.continuousAcceptedCount != null;
   const gaps = [
-    { label: "14:30 锚点缺失", count: coverage.missingAnchorCount },
-    { label: "14:31–14:57 连续竞价缺口", count: coverage.missingContinuousCount },
+    { label: hasVerificationCounts ? "14:30 原始分钟线缺失" : "14:30 分钟线缺失", count: coverage.missingAnchorCount },
+    { label: hasVerificationCounts ? "14:31–14:57 连续竞价原始缺口" : "14:31–14:57 连续竞价缺口", count: coverage.missingContinuousCount },
     { label: "15:00 收盘缺失", count: coverage.missingCloseCount },
     { label: "盘中量额待核验", count: coverage.unverifiedIntradayCount },
   ];
-  if (!gaps.some(({ count }) => count > 0)) return "";
-  return gaps.map(({ label, count }) => `${label} ${number(count)} 只`).join(" · ");
+  return gaps.filter(({ count }) => count > 0).map(({ label, count }) => `${label} ${number(count)} 只`).join(" · ");
+});
+const minuteVerificationNote = computed(() => {
+  const coverage = minuteCoverage.value;
+  if (!coverage) return "";
+  const { anchorFallbackCount = 0, continuousAcceptedCount = 0 } = coverage;
+  return [
+    anchorFallbackCount > 0 ? `备用锚点核验通过 ${number(anchorFallbackCount)} 只` : "",
+    continuousAcceptedCount > 0 ? `连续竞价容缺核验通过 ${number(continuousAcceptedCount)} 只` : "",
+  ].filter(Boolean).join(" · ");
 });
 const publishedReasons = computed(() => minuteCoverage.value && result.value?.nonMinuteReasons
   ? Array.from(new Set(result.value.nonMinuteReasons)) : reasons.value);
 const showCoverageFallback = computed(() => job.value?.quality === "LIMITED" && !publishedReasons.value.length && !minuteGapNote.value);
+const repairSelectionNote = computed(() => {
+  const before = repairSource.value?.result?.selectedCount;
+  const after = result.value?.selectedCount;
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return "";
+  return before === after ? "入选数不变" : `入选 ${number(before)} → ${number(after)}`;
+});
+const repairCoverageNote = computed(() => {
+  const before = qualityLabels[repairSource.value?.quality ?? ""];
+  const after = qualityLabels[job.value?.quality ?? ""];
+  return before && after && before !== after ? `${before} → ${after}` : after;
+});
 const phaseLabel = computed(() => result.value?.phase ? QUANT_TAIL_PHASE_LABELS[result.value.phase] : "");
 const progress = computed(() => result.value?.progress);
 const nextTradeDate = computed(() => comparisons.value.find((row) => row.nextTradeDate)?.nextTradeDate);
@@ -100,6 +121,11 @@ const canCompare = computed(() => job.value?.status === "SUCCEEDED" && job.value
 
 function number(value: number | null | undefined, formatter = integer): string {
   return typeof value === "number" && Number.isFinite(value) ? formatter.format(value) : "—";
+}
+
+function formatMinuteTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : beijingMinute.format(date);
 }
 
 function peerLabel(row: QuantTailCandidate): string {
@@ -431,19 +457,28 @@ onUnmounted(() => clearInterval(timer));
           <li v-if="minuteGapNote">{{ minuteGapNote }}</li>
           <li v-for="reason in publishedReasons" :key="reason">{{ reason }}</li>
         </ul>
-        <p v-if="minuteCoverage?.reconciledCount" class="tail-context">{{ number(minuteCoverage.reconciledCount) }} 只通过新浪 5/15 分钟量额对账，恢复尾盘判定。</p>
-        <section v-if="result?.repairedFromJobId" class="tail-repair-summary" aria-label="补证重算前后对照" :aria-busy="repairSourceBusy">
-          <h3>补证重算前后对照</h3>
-          <dl class="tail-summary">
-            <div><dt>补证前</dt><dd>{{ qualityLabels[repairSource?.quality ?? ""] ?? "—" }} · 入选 {{ number(repairSource?.result?.selectedCount) }}</dd></div>
-            <div><dt>补证后</dt><dd>{{ qualityLabels[job.quality ?? ""] ?? "—" }} · 入选 {{ number(result?.selectedCount) }}</dd></div>
-          </dl>
-          <p v-if="repairSourceError" role="alert">{{ repairSourceError }} <el-button link type="primary" class="tail-action" @click="loadRepairSource">重试</el-button></p>
-          <details v-if="repairSource?.result?.reasons?.length">
-            <summary>查看补证前的数据说明</summary>
-            <ul><li v-for="reason in repairSource.result.reasons" :key="reason">{{ reason }}</li></ul>
-          </details>
-        </section>
+        <p v-if="minuteVerificationNote" class="tail-context">{{ minuteVerificationNote }}</p>
+        <details
+          v-if="minuteCoverage?.reconciledCount || result?.repairedFromJobId" :key="job.jobId" class="tail-repair-summary"
+          :aria-label="result?.repairedFromJobId ? '补证重算前后对照' : '补证说明'" :aria-busy="repairSourceBusy"
+        >
+          <summary>
+            <strong v-if="minuteCoverage?.reconciledCount">补证恢复 {{ number(minuteCoverage.reconciledCount) }} 只</strong>
+            <span v-if="repairSelectionNote">{{ minuteCoverage?.reconciledCount ? ' · ' : '' }}{{ repairSelectionNote }}</span>
+            <span v-else-if="!minuteCoverage?.reconciledCount">补证结果</span>
+            <span v-if="repairSourceError"> · 入选对照读取失败</span>
+          </summary>
+          <div class="tail-repair-detail">
+            <p v-if="minuteCoverage?.reconciledCount">通过新浪 5/15 分钟量额对账，恢复尾盘判定。</p>
+            <p v-if="result?.repairedFromJobId && repairCoverageNote">数据覆盖 {{ repairCoverageNote }}</p>
+            <p v-if="repairSourceBusy" role="status">正在读取补证前结果…</p>
+            <p v-if="repairSourceError" role="alert">{{ repairSourceError }} <el-button link type="primary" class="tail-action" @click="loadRepairSource">重试</el-button></p>
+            <div v-if="repairSource?.result?.reasons?.length">
+              <p>补证前的数据说明</p>
+              <ul><li v-for="reason in repairSource.result.reasons" :key="reason">{{ reason }}</li></ul>
+            </div>
+          </div>
+        </details>
         <div :aria-busy="rowsBusy">
           <p v-if="rowsError" class="tail-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="tail-action" @click="loadRows">重试</el-button></p>
           <p v-else-if="rowsBusy" role="status">正在读取联合候选…</p>
@@ -470,6 +505,16 @@ onUnmounted(() => clearInterval(timer));
                   <td class="tail-number">{{ number(row.score, decimal) }}</td><td>{{ row.pattern ? QUANT_TAIL_PATTERN_LABELS[row.pattern] : "—" }}</td>
                   <td class="tail-reason">
                     <strong>{{ QUANT_TAIL_DECISION_LABELS[row.decision] }}</strong><span v-if="row.reason">{{ row.reason }}</span>
+                    <span v-if="row.minuteCoverage?.anchorFallbackAt">
+                      备用锚点 <time :datetime="row.minuteCoverage.anchorFallbackAt">{{ formatMinuteTime(row.minuteCoverage.anchorFallbackAt) }}</time>
+                    </span>
+                    <span v-if="row.minuteCoverage?.continuousMissingTimes?.length">
+                      连续竞价缺失 {{ row.minuteCoverage.continuousMissingTimes.join("、") }}
+                      <template v-if="row.minuteCoverage.continuousGapAccepted != null"> · {{ row.minuteCoverage.continuousGapAccepted ? "容缺核验通过" : "容缺核验未通过" }}</template>
+                    </span>
+                    <span v-if="row.minuteCoverage?.continuousEndAt">
+                      连续竞价末价时间 <time :datetime="row.minuteCoverage.continuousEndAt">{{ formatMinuteTime(row.minuteCoverage.continuousEndAt) }}</time>
+                    </span>
                     <span v-if="row.industryTailReturn != null">行业尾盘 {{ number(row.industryTailReturn, signedPercent) }}</span>
                     <span v-if="row.supportPrice != null">参考支撑 {{ number(row.supportPrice, decimal) }} 元</span>
                     <ul v-if="row.referenceHits?.length" class="tail-reference-hits" aria-label="参考区间命中">
@@ -530,9 +575,11 @@ onUnmounted(() => clearInterval(timer));
 .tail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .tail-heading > span, .tail-schedule, .tail-summary dt, .tail-reason span, .tail-security span, .tail-context { color: var(--color-text-secondary); font-size: 13px; }
 .tail-schedule, .tail-progress { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.tail-repair-summary { display: grid; gap: 8px; padding: 10px; background: var(--color-surface-subtle); }
-.tail-repair-summary summary { cursor: pointer; min-height: 44px; line-height: 44px; }
+.tail-repair-summary { background: var(--color-surface-subtle); border-radius: var(--radius-sm); }
+.tail-repair-summary summary { cursor: pointer; min-height: 44px; align-content: center; padding: 6px 10px; }
 .tail-repair-summary summary:focus-visible { outline: 2px solid var(--color-primary); }
+.tail-repair-detail { display: grid; gap: 6px; padding: 0 10px 10px; color: var(--color-text-secondary); font-size: 13px; }
+.tail-repair-detail ul { margin: 4px 0 0; padding-inline-start: 20px; }
 .tail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px 16px; }
 .tail-summary dd { margin: 3px 0 0; font-weight: 650; }
 .tail-warning { border-inline-start: 3px solid var(--color-warning); background: var(--color-warning-soft, var(--color-surface-subtle)); padding: 7px 10px; margin: 0; }

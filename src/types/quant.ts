@@ -112,6 +112,15 @@ export interface QuantTailMinuteCoverage extends QuantRecord {
   missingContinuousCount: number;
   missingCloseCount: number;
   unverifiedIntradayCount: number;
+  anchorFallbackCount?: number;
+  continuousAcceptedCount?: number;
+}
+
+export interface QuantTailCandidateMinuteCoverage extends QuantRecord {
+  anchorFallbackAt?: string;
+  continuousEndAt?: string;
+  continuousMissingTimes?: string[];
+  continuousGapAccepted?: boolean;
 }
 
 export interface QuantTailResearchResult extends QuantRecord {
@@ -164,6 +173,7 @@ export interface QuantTailCandidate extends QuantRecord {
   supportPrice?: number | null;
   observationMetrics?: Partial<Record<QuantTailObservation, number | null>> | null;
   referenceHits?: QuantTailObservation[];
+  minuteCoverage?: QuantTailCandidateMinuteCoverage;
   pattern?: QuantTailPattern | null;
   decision: QuantTailDecision;
   reason?: string | null;
