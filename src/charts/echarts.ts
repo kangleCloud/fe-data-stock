@@ -2,6 +2,7 @@ import { BarChart, PieChart, LineChart, TreemapChart, MapChart, LinesChart, Scat
 import {
   AriaComponent,
   GridComponent,
+  LegendComponent,
   GeoComponent,
   MarkLineComponent,
   TooltipComponent,
@@ -20,6 +21,7 @@ echarts.use([
   ScatterChart,
   TooltipComponent,
   GridComponent,
+  LegendComponent,
   GeoComponent,
   MarkLineComponent,
   VisualMapComponent,

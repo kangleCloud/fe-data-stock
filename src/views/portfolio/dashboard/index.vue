@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { adminColors } from "@/charts/adminColors";
 import { getPortfolioSummary } from "@/api/portfolio";
 import BaseChart from "@/components/market/BaseChart.vue";
 import PositionDetailDrawer from "@/components/portfolio/PositionDetailDrawer.vue";
@@ -66,6 +67,7 @@ const distribution = computed(() => holdings.value.filter((item) =>
 const distributionOption = computed(() => ({
   aria: { enabled: true, label: { description: distribution.value.map((item) => `${item.nameSnapshot}：${formatMoney(item.marketValue)}元`).join("；") } },
   tooltip: {
+    ...adminColors.value.tooltip,
     trigger: "item",
     confine: true,
     renderMode: "richText",
@@ -74,11 +76,13 @@ const distributionOption = computed(() => ({
       return item ? `${item.nameSnapshot}\n总市值：${formatMoney(item.marketValue)} 元` : "—";
     },
   },
-  series: [{ type: "pie", radius: ["42%", "68%"], data: distribution.value.map((item) => ({ name: item.nameSnapshot, value: Number(item.marketValue) })) }],
+  color: adminColors.value.palette,
+  series: [{ type: "pie", label: { color: adminColors.value.text }, radius: ["42%", "68%"], data: distribution.value.map((item) => ({ name: item.nameSnapshot, value: Number(item.marketValue) })) }],
 }));
 const incomeOption = computed(() => ({
   aria: { enabled: true, label: { description: holdings.value.map((item) => `${item.nameSnapshot}：持仓浮动盈亏${signedMoney(item.unrealizedPnl)}元`).join("；") } },
   tooltip: {
+    ...adminColors.value.tooltip,
     trigger: "axis",
     confine: true,
     renderMode: "richText",
@@ -88,14 +92,14 @@ const incomeOption = computed(() => ({
     },
   },
   grid: { left: 12, right: 20, top: 30, bottom: 20, containLabel: true },
-  xAxis: { type: "category", data: holdings.value.map((item) => item.nameSnapshot), axisLabel: { hideOverlap: true } },
-  yAxis: { type: "value", name: "元", axisLabel: { formatter: formatChartTick } },
+  xAxis: { ...adminColors.value.axis, type: "category", data: holdings.value.map((item) => item.nameSnapshot), axisLabel: { color: adminColors.value.text, hideOverlap: true } },
+  yAxis: { ...adminColors.value.axis, splitLine: adminColors.value.splitLine, type: "value", name: "元", axisLabel: { color: adminColors.value.text, formatter: formatChartTick } },
   series: [{
     type: "bar",
     barMaxWidth: 32,
     data: holdings.value.map((item) => ({
       value: Number(item.unrealizedPnl),
-      itemStyle: { color: item.unrealizedPnl.startsWith("-") ? "#0f9f82" : "#dc2626" },
+      itemStyle: { color: item.unrealizedPnl.startsWith("-") ? adminColors.value.fall : adminColors.value.rise },
     })),
   }],
 }));

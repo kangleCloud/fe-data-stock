@@ -17,6 +17,7 @@ import {
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
+import ThemeSwitch from "@/components/admin/ThemeSwitch.vue";
 import RouteOutlet from "@/layout/components/RouteOutlet.vue";
 import SidebarItem from "@/layout/components/SidebarItem.vue";
 import { navigateMenu } from "@/layout/menuNavigation";
@@ -164,23 +165,26 @@ onBeforeUnmount(() => {
           </el-breadcrumb>
         </div>
 
-        <el-dropdown trigger="click">
-          <button class="user-menu" type="button" aria-label="打开用户菜单">
-            <span class="user-menu__avatar">{{ avatarText }}</span>
-            <span class="user-menu__copy">
-              <strong>{{ authStore.displayName }}</strong>
-              <small>{{ authStore.roleCodes.join(" / ") || "已登录" }}</small>
-            </span>
-            <el-icon><ArrowDown /></el-icon>
-          </button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item :icon="SwitchButton" @click="handleLogout">
-                退出登录
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        <div class="header-actions">
+          <ThemeSwitch />
+          <el-dropdown trigger="click">
+            <button class="user-menu" type="button" aria-label="打开用户菜单">
+              <span class="user-menu__avatar">{{ avatarText }}</span>
+              <span class="user-menu__copy">
+                <strong>{{ authStore.displayName }}</strong>
+                <small>{{ authStore.roleCodes.join(" / ") || "已登录" }}</small>
+              </span>
+              <el-icon><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item :icon="SwitchButton" @click="handleLogout">
+                  退出登录
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </header>
 
       <main id="main-content" class="admin-content" tabindex="-1">
@@ -201,7 +205,7 @@ onBeforeUnmount(() => {
   top: 8px;
   left: 8px;
   padding: 8px 12px;
-  color: #fff;
+  color: var(--color-on-primary);
   border-radius: 8px;
   background: var(--color-primary);
   transform: translateY(-150%);
@@ -245,10 +249,10 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   padding: 7px;
-  color: #fff;
+  color: var(--color-on-primary);
   border-radius: 10px;
   background: var(--color-primary);
-  box-shadow: 0 8px 18px rgb(37 99 235 / 18%);
+  box-shadow: var(--shadow-primary);
 }
 
 .brand__copy {
@@ -332,8 +336,26 @@ onBeforeUnmount(() => {
   gap: 16px;
   padding: 0 24px;
   border-bottom: 1px solid var(--color-border);
-  background: rgb(255 255 255 / 92%);
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
   backdrop-filter: blur(12px);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
+.header-leading :deep(.el-breadcrumb) {
+  min-width: 0;
+  display: flex;
+}
+
+.header-leading :deep(.el-breadcrumb__item) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .header-leading {
@@ -384,7 +406,7 @@ onBeforeUnmount(() => {
   place-items: center;
   color: var(--color-primary);
   font-weight: 700;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--color-border-strong);
   border-radius: 10px;
   background: var(--color-primary-soft);
 }
@@ -433,7 +455,7 @@ onBeforeUnmount(() => {
     display: none;
   }
 
-  .admin-header :deep(.el-breadcrumb__item:first-child) {
+  .admin-header :deep(.el-breadcrumb__item:not(:last-child)) {
     display: none;
   }
 }

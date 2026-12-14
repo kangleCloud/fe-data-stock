@@ -465,11 +465,11 @@ onMounted(loadData);
 
 code {
   padding: 3px 7px;
-  color: #1e40af;
+  color: var(--color-primary);
   font-family: "SFMono-Regular", Consolas, monospace;
   font-size: 12px;
   border-radius: 6px;
-  background: #eff6ff;
+  background: var(--color-primary-soft);
 }
 
 .form-grid {

@@ -133,7 +133,7 @@ a {
 }
 
 .el-table th.el-table__cell {
-  color: #475569;
+  color: var(--el-text-color-regular);
   font-weight: 600;
   background: var(--color-surface-subtle);
 }

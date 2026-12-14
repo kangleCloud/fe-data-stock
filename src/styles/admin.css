@@ -55,13 +55,17 @@
   gap: 12px;
 }
 
-.admin-filter-form .el-form-item {
+.admin-filter-form.el-form--inline .el-form-item {
   flex: 1 1 170px;
   min-width: 0;
   margin: 0;
 }
 
-.admin-filter-form .admin-filter-actions {
+.admin-filter-form .el-select__wrapper {
+  min-height: 40px;
+}
+
+.admin-filter-form.el-form--inline .admin-filter-actions {
   flex: 0 0 auto;
 }
 
@@ -104,7 +108,7 @@
     padding: 12px;
   }
 
-  .admin-filter-form .el-form-item {
+  .admin-filter-form.el-form--inline .el-form-item {
     flex-basis: 100%;
   }
 
@@ -115,7 +119,7 @@
   .admin-pagination {
     --el-pagination-button-width: 28px;
     --el-pagination-button-height: 36px;
-    row-gap: 6px;
+    gap: 6px;
   }
 
   .admin-pagination:not(.admin-pagination--simple)::before {
@@ -124,7 +128,7 @@
     content: "";
   }
 
-  .admin-pagination :is(.el-pagination__total, .el-pagination__sizes, .el-pagination__jump) {
+  .admin-pagination.el-pagination :is(.el-pagination__total, .el-pagination__sizes, .el-pagination__jump) {
     order: 2;
     margin: 0;
   }

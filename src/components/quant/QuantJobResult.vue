@@ -2,6 +2,7 @@
 import { ChatDotRound, CircleCheck, RefreshRight, Warning } from "@element-plus/icons-vue";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
+import { adminColors } from "@/charts/adminColors";
 import QuantAiTradePlan from "@/components/quant/QuantAiTradePlan.vue";
 import type { QuantJob, QuantRecord, QuantResultValue, QuantSection } from "@/types/quant";
 import {
@@ -230,11 +231,12 @@ const curve = computed(() => {
   const base = first.value;
   const benchmark = first.benchmarkClose;
   return {
-    tooltip: { trigger: "axis", valueFormatter: (value: number) => formatValue(value, "returnRate") },
-    legend: { data: ["组合", "基准"] },
+    color: adminColors.value.palette,
+    tooltip: { ...adminColors.value.tooltip, trigger: "axis", valueFormatter: (value: number) => formatValue(value, "returnRate") },
+    legend: { textStyle: { color: adminColors.value.text }, data: ["组合", "基准"] },
     grid: { left: 62, right: 18, top: 34, bottom: 34 },
-    xAxis: { type: "category", data: points.map((point) => point.date), axisLabel: { hideOverlap: true } },
-    yAxis: { type: "value", axisLabel: { formatter: (value: number) => formatValue(value, "returnRate") } },
+    xAxis: { ...adminColors.value.axis, type: "category", data: points.map((point) => point.date), axisLabel: { color: adminColors.value.text, hideOverlap: true } },
+    yAxis: { ...adminColors.value.axis, splitLine: adminColors.value.splitLine, type: "value", axisLabel: { color: adminColors.value.text, formatter: (value: number) => formatValue(value, "returnRate") } },
     series: [
       { name: "组合", type: "line", showSymbol: false, data: points.map((point) => Number(point.value) / base - 1) },
       { name: "基准", type: "line", showSymbol: false, lineStyle: { type: "dashed" },

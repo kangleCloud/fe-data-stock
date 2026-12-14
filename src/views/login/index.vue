@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import {
-  DataAnalysis,
+  Key,
   Lock,
   Refresh,
   TrendCharts,
   User,
 } from "@element-plus/icons-vue";
 import { ElMessage, type FormInstance, type FormRules } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { getCaptcha } from "@/api/auth";
+import ThemeSwitch from "@/components/admin/ThemeSwitch.vue";
 import BeianFooter from "@/components/BeianFooter.vue";
 import { useAuthStore } from "@/stores/auth";
 import { usePermissionStore } from "@/stores/permission";
+import { useThemeStore } from "@/stores/theme";
 import type { CaptchaResponse } from "@/types/api";
 import {
   buildLoginRequest,
@@ -24,6 +26,7 @@ const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
+const theme = useThemeStore();
 
 const formRef = ref<FormInstance>();
 const submitting = ref(false);
@@ -54,6 +57,7 @@ const captchaImage = computed(() =>
 );
 
 async function refreshCaptcha(): Promise<void> {
+  if (captchaLoading.value) return;
   captchaLoading.value = true;
   form.captchaCode = "";
   try {
@@ -66,12 +70,16 @@ async function refreshCaptcha(): Promise<void> {
 }
 
 async function handleSubmit(): Promise<void> {
-  if (submitting.value) return;
+  if (submitting.value || captchaLoading.value) return;
   submitting.value = true;
   try {
     const valid = await formRef.value?.validate().catch(() => false);
-    if (!valid) return;
-    if (!captcha.value) {
+    if (!valid) {
+      await nextTick();
+      formRef.value?.$el.querySelector(".is-error input")?.focus();
+      return;
+    }
+    if (!captcha.value || !captchaImage.value) {
       ElMessage.warning("验证码尚未加载，请刷新后重试");
       await refreshCaptcha();
       return;
@@ -109,424 +117,226 @@ onMounted(refreshCaptcha);
 
 <template>
   <div class="login-shell">
+    <header class="login-tools">
+      <ThemeSwitch>外观设置</ThemeSwitch>
+    </header>
     <main class="login-page">
-      <section class="login-visual" aria-labelledby="product-title">
-        <div class="login-visual__content">
+      <section class="login-card" aria-labelledby="login-heading">
+        <header class="login-heading">
           <div class="login-brand">
-            <span class="login-brand__mark"><TrendCharts /></span>
-            <span>Vita Stock</span>
+            <span class="login-brand__mark"><TrendCharts aria-hidden="true" /></span>
+            Vita Stock
           </div>
-          <h1 id="product-title">证券数据管理</h1>
+          <h1 id="login-heading">管理端登录</h1>
+        </header>
 
-          <div class="data-preview" aria-hidden="true">
-            <div class="data-preview__header">
-              <span>数据服务概览</span>
-              <span class="status-dot">服务正常</span>
-            </div>
-            <div class="metric-grid">
-              <div>
-                <small>数据源</small>
-                <strong>AKTools</strong>
-              </div>
-              <div>
-                <small>管理服务</small>
-                <strong>be-vita</strong>
-              </div>
-              <div>
-                <small>权限模式</small>
-                <strong>RBAC</strong>
-              </div>
-            </div>
-            <div class="sparkline">
-              <i v-for="height in [28, 43, 35, 58, 48, 72, 64, 82, 76, 94]" :key="height" :style="{ height: `${height}%` }" />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="login-form-section">
-        <div class="login-card">
-          <div class="login-card__icon"><DataAnalysis /></div>
-          <header>
-            <h2>管理端登录</h2>
-          </header>
-
-          <el-form
-            ref="formRef"
-            :model="form"
-            :rules="rules"
-            label-position="top"
-            size="large"
-            @submit.prevent="handleSubmit"
-          >
-            <el-form-item label="用户名" prop="userName">
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          size="large"
+          @submit.prevent="handleSubmit"
+        >
+          <el-form-item label="用户名" prop="userName">
+            <el-input
+              v-model.trim="form.userName"
+              :prefix-icon="User"
+              name="username"
+              autocomplete="username"
+              maxlength="32"
+              placeholder="请输入用户名"
+            />
+          </el-form-item>
+          <el-form-item label="密码" prop="password">
+            <el-input
+              v-model="form.password"
+              :prefix-icon="Lock"
+              name="password"
+              type="password"
+              show-password
+              autocomplete="current-password"
+              maxlength="64"
+              placeholder="请输入密码"
+            />
+          </el-form-item>
+          <el-form-item label="图形验证码" prop="captchaCode" for="captcha-code">
+            <div class="captcha-field">
               <el-input
-                v-model.trim="form.userName"
-                :prefix-icon="User"
-                autocomplete="username"
-                maxlength="32"
-                placeholder="请输入用户名"
+                id="captcha-code"
+                v-model.trim="form.captchaCode"
+                :prefix-icon="Key"
+                maxlength="8"
+                autocomplete="off"
+                placeholder="输入图片字符"
               />
-            </el-form-item>
-            <el-form-item label="密码" prop="password">
-              <el-input
-                v-model="form.password"
-                :prefix-icon="Lock"
-                type="password"
-                show-password
-                autocomplete="current-password"
-                maxlength="64"
-                placeholder="请输入密码"
-              />
-            </el-form-item>
-            <el-form-item label="图形验证码" prop="captchaCode">
-              <div class="captcha-field">
-                <el-input
-                  v-model.trim="form.captchaCode"
-                  maxlength="8"
-                  autocomplete="off"
-                  placeholder="输入图片字符"
+              <button
+                class="captcha-image"
+                type="button"
+                :aria-label="captchaImage ? '刷新图形验证码' : '重新加载图形验证码'"
+                :disabled="captchaLoading || submitting"
+                @click="refreshCaptcha"
+              >
+                <img
+                  v-if="captchaImage && !captchaLoading"
+                  :src="captchaImage"
+                  alt="图形验证码，点击刷新"
+                  @error="captcha = null"
                 />
-                <button
-                  class="captcha-image"
-                  type="button"
-                  aria-label="刷新图形验证码"
-                  :disabled="captchaLoading"
-                  @click="refreshCaptcha"
-                >
-                  <img
-                    v-if="captchaImage"
-                    :src="captchaImage"
-                    alt="图形验证码，点击刷新"
-                  />
-                  <el-icon v-else :class="{ 'is-loading': captchaLoading }">
-                    <Refresh />
-                  </el-icon>
-                </button>
-              </div>
-            </el-form-item>
-
-            <el-button
-              class="login-submit"
-              type="primary"
-              native-type="submit"
-              :loading="submitting"
-            >
-              {{ submitting ? "正在验证…" : "进入管理端" }}
-            </el-button>
-          </el-form>
-
-          <p class="login-security">
-            登录行为将记录用于安全审计，请勿共享管理账号。
-          </p>
-          <BeianFooter class="login-registration" />
-        </div>
+                <template v-else>
+                  <el-icon :class="{ 'is-loading': captchaLoading }"><Refresh /></el-icon>
+                  {{ captchaLoading ? "加载中" : "重新加载" }}
+                </template>
+              </button>
+            </div>
+          </el-form-item>
+          <el-button
+            class="login-submit"
+            type="primary"
+            native-type="submit"
+            :loading="submitting"
+            :disabled="captchaLoading"
+          >
+            {{ submitting ? "正在登录" : "登录" }}
+          </el-button>
+        </el-form>
+        <p class="login-security">登录操作将记录安全日志</p>
       </section>
     </main>
+    <BeianFooter :theme="theme.dark ? 'dark' : 'light'" />
   </div>
 </template>
 
 <style scoped>
-.login-shell { min-height: 100vh; display: flex; flex-direction: column; background: var(--color-surface); }
-.login-page {
-  flex: 1;
+.login-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(420px, 0.92fr);
-  background: var(--color-surface);
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse at 15% 0%, color-mix(in srgb, var(--color-primary) 10%, transparent), transparent 52%),
+    radial-gradient(ellipse at 90% 95%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 46%),
+    var(--color-background);
 }
 
-.login-visual {
-  position: relative;
-  min-height: 0;
+.login-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px clamp(12px, 3vw, 44px);
+}
+
+.login-page {
   display: grid;
   place-items: center;
-  padding: 64px;
-  color: #fff;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 15% 20%, rgb(59 130 246 / 40%), transparent 34%),
-    radial-gradient(circle at 86% 75%, rgb(15 159 130 / 30%), transparent 38%),
-    linear-gradient(145deg, #0f2354 0%, #153b82 52%, #112e65 100%);
+  padding: 16px;
 }
 
-.login-visual::before {
-  position: absolute;
-  inset: 0;
-  content: "";
-  opacity: 0.12;
-  background-image:
-    linear-gradient(rgb(255 255 255 / 30%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 30%) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: linear-gradient(to bottom, #000, transparent 82%);
+.login-card {
+  width: min(420px, 100%);
+  min-width: 0;
+  padding: 36px 36px 28px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card), 0 24px 60px -28px color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
-.login-visual__content {
-  position: relative;
-  z-index: 1;
-  width: min(620px, 100%);
+.login-heading {
+  margin-bottom: 26px;
+  text-align: center;
 }
 
 .login-brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin-bottom: 72px;
+  justify-content: center;
+  gap: 10px;
+  color: var(--color-primary);
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.03em;
 }
 
 .login-brand__mark {
-  width: 38px;
-  height: 38px;
   display: grid;
   place-items: center;
-  padding: 8px;
-  border: 1px solid rgb(255 255 255 / 35%);
-  border-radius: 11px;
-  background: rgb(255 255 255 / 12%);
-}
-
-.login-kicker {
-  margin: 0 0 14px;
-  color: #93c5fd;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-}
-
-.login-visual h1 {
-  margin: 0;
-  font-size: clamp(34px, 4vw, 56px);
-  line-height: 1.14;
-  letter-spacing: -0.045em;
-}
-
-.login-intro {
-  max-width: 550px;
-  margin: 24px 0 42px;
-  color: #dbeafe;
-  line-height: 1.8;
-}
-
-.data-preview {
-  max-width: 520px;
-  padding: 20px;
-  border: 1px solid rgb(255 255 255 / 16%);
-  border-radius: 18px;
-  background: rgb(255 255 255 / 10%);
-  box-shadow: 0 24px 70px rgb(4 16 44 / 22%);
-  backdrop-filter: blur(14px);
-}
-
-.data-preview__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 20px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.status-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: #a7f3d0;
-  font-size: 12px;
-}
-
-.status-dot::before {
-  width: 7px;
-  height: 7px;
-  content: "";
-  border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 0 4px rgb(52 211 153 / 14%);
-}
-
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.metric-grid div {
-  display: grid;
-  gap: 5px;
-  padding: 12px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
-  background: rgb(255 255 255 / 8%);
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+  box-shadow: var(--shadow-primary);
 }
 
-.metric-grid small {
-  color: #bfdbfe;
-  font-size: 11px;
+.login-brand__mark svg {
+  width: 23px;
+  height: 23px;
 }
 
-.metric-grid strong {
-  font-size: 14px;
+h1 {
+  margin: 14px 0 0;
+  font-size: 24px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
 }
 
-.sparkline {
-  height: 66px;
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  margin-top: 20px;
+.login-card :deep(.el-form-item) { margin-bottom: 22px; }
+.login-card :deep(.el-form-item__label) {
+  margin-bottom: 7px;
+  color: var(--color-text);
+  font-weight: 500;
 }
 
-.sparkline i {
-  flex: 1;
-  min-width: 5px;
-  border-radius: 3px 3px 0 0;
-  background: linear-gradient(to top, #34d399, #93c5fd);
-}
-
-.login-form-section {
-  min-height: 0;
-  display: grid;
-  place-items: center;
-  padding: 48px;
-  background: #fbfdff;
-}
-
-.login-registration {
-  width: 100%;
-  margin-top: 12px;
-  padding: 0;
-  gap: 0 16px;
-  background: transparent;
-}
-
-.login-card {
-  width: min(430px, 100%);
-}
-
-.login-card__icon {
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 24px;
-  padding: 12px;
-  color: var(--color-primary);
-  border: 1px solid #bfdbfe;
-  border-radius: 14px;
-  background: var(--color-primary-soft);
-}
-
-.login-card header {
-  margin-bottom: 30px;
-}
-
-.login-card header p {
-  margin: 0 0 6px;
-  color: var(--color-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.login-card h2 {
-  margin: 0 0 8px;
-  font-size: 30px;
-  letter-spacing: -0.035em;
-}
-
-.login-card header span {
-  color: var(--color-text-secondary);
-  font-size: 14px;
+.login-card :deep(.el-input__wrapper) {
+  min-height: 44px;
 }
 
 .captcha-field {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 12px;
 }
 
 .captcha-image {
-  height: 40px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 0;
+  height: 44px;
   overflow: hidden;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-sm);
   color: var(--color-primary);
-  border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
   background: var(--color-surface-subtle);
   cursor: pointer;
+  font-size: 14px;
 }
 
-.captcha-image:hover {
-  border-color: var(--color-primary);
-}
-
-.captcha-image img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-}
+.captcha-image img { width: 100%; height: 100%; object-fit: contain; }
+.captcha-image:hover { border-color: var(--color-primary); }
+.captcha-image:disabled { cursor: wait; }
 
 .login-submit {
   width: 100%;
-  min-height: 46px;
+  height: 44px;
   margin-top: 4px;
+  font-size: 16px;
   font-weight: 600;
-  box-shadow: var(--shadow-primary);
 }
 
 .login-security {
-  margin: 24px 0 0;
-  color: var(--color-text-muted);
-  font-size: 12px;
+  margin: 18px 0 0;
+  color: var(--color-text-secondary);
   text-align: center;
-}
-
-@media (max-width: 991px) {
-  .login-page {
-    grid-template-columns: 1fr;
-  }
-
-  .login-visual {
-    min-height: auto;
-    padding: 30px 24px 42px;
-  }
-
-  .login-brand {
-    margin-bottom: 34px;
-  }
-
-  .login-visual h1 {
-    font-size: 34px;
-  }
-
-  .login-intro {
-    margin-bottom: 0;
-  }
-
-  .data-preview {
-    display: none;
-  }
-
-  .login-form-section {
-    min-height: auto;
-    padding: 42px 24px 56px;
-  }
+  font-size: 13px;
 }
 
 @media (max-width: 480px) {
-  .login-visual {
-    padding-inline: 18px;
-  }
-
-  .login-form-section {
-    padding-inline: 18px;
-  }
-
-  .captcha-field {
-    grid-template-columns: minmax(0, 1fr) 116px;
-  }
+  .login-card { padding: 26px 20px 22px; }
+  .login-tools { padding-block: 6px; }
+  .captcha-field { grid-template-columns: minmax(0, 1fr) 102px; gap: 8px; }
+  .login-card :deep(.el-input__inner) { font-size: 16px; }
 }
 </style>

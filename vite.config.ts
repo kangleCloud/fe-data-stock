@@ -26,9 +26,21 @@ export default defineConfig(({ mode }) => {
         transformIndexHtml: {
           order: "pre",
           handler(html) {
-            return moduleName && moduleName !== "admin"
-              ? html.replace("/src/main.ts", `/src/entries/${moduleName}.ts`)
-              : html;
+            if (moduleName && moduleName !== "admin") {
+              return html.replace("/src/main.ts", `/src/entries/${moduleName}.ts`);
+            }
+            // Apply the admin background before loading the app and its styles.
+            return html.replace("</head>", `<style>html.dark{background:#0d1523;color-scheme:dark}</style>
+    <script>
+      (() => {
+        let mode;
+        try { mode = localStorage.getItem("vita-stock-admin:theme"); } catch {}
+        if (mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.classList.add("dark");
+        }
+      })();
+    </script>
+  </head>`);
           },
         },
       },

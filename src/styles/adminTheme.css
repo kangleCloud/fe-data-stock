@@ -1,0 +1,116 @@
+/* Only the admin entry loads these overrides, including teleported popups. */
+html:root {
+  --color-text-secondary: #475569;
+  --color-text-muted: #586880;
+  --color-success: #047857;
+  --color-warning: #994c08;
+  --color-on-primary: #fff;
+  --color-control-border: #808da1;
+  --color-danger-soft: #fff9f9;
+  --color-danger-border: #fecaca;
+  --color-warning-soft: #fff7ed;
+  --color-primary-pressed: #1e40af;
+
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: var(--color-primary-hover);
+  --el-color-primary-dark-2: var(--color-primary-pressed);
+  --el-color-primary-light-9: var(--color-primary-soft);
+  --el-color-success-light-9: var(--color-success-soft);
+  --el-color-warning-light-9: var(--color-warning-soft);
+  --el-color-danger-light-9: var(--color-danger-soft);
+  --el-color-error-light-9: var(--color-danger-soft);
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-warning);
+  --el-color-danger: var(--color-danger);
+  --el-color-error: var(--color-danger);
+  --el-color-info: var(--color-text-secondary);
+  --el-text-color-primary: var(--color-text);
+  --el-text-color-regular: var(--color-text-secondary);
+  --el-text-color-secondary: var(--color-text-secondary);
+  --el-text-color-placeholder: var(--color-text-muted);
+  --el-bg-color: var(--color-surface);
+  --el-bg-color-page: var(--color-background);
+  --el-bg-color-overlay: var(--color-surface);
+  --el-fill-color-blank: var(--color-surface);
+  --el-fill-color-light: var(--color-surface-subtle);
+  --el-border-color: var(--color-border);
+  --el-border-color-light: var(--color-border);
+  --el-border-color-lighter: var(--color-border);
+}
+
+html.dark {
+  --color-background: #0d1523;
+  --color-surface: #151e2f;
+  --color-surface-subtle: #1c293d;
+  --color-text: #e5edf8;
+  --color-text-secondary: #a9b8ce;
+  --color-text-muted: #99abc5;
+  --color-primary: #78aaff;
+  --color-primary-hover: #98bfff;
+  --color-primary-pressed: #669cff;
+  --color-on-primary: #0d1523;
+  --color-primary-soft: #20365a;
+  --color-border: #30415b;
+  --color-border-strong: #465d7c;
+  --color-control-border: #7085a4;
+  --color-danger: #fb8080;
+  --color-danger-soft: #381f2a;
+  --color-danger-border: #77404c;
+  --color-success: #50d2ae;
+  --color-success-soft: #153432;
+  --color-warning: #ffbc70;
+  --color-warning-soft: #392b21;
+  --shadow-card: 0 2px 6px rgb(0 0 0 / 12%), 0 12px 32px rgb(0 0 0 / 16%);
+  --shadow-primary: 0 8px 20px rgb(0 0 0 / 18%);
+  --el-fill-color: #21314a;
+  --el-fill-color-lighter: #192537;
+  --el-fill-color-extra-light: #192537;
+  --el-mask-color: rgb(5 12 24 / 78%);
+}
+
+html :focus-visible {
+  outline-color: var(--color-primary);
+}
+
+html .el-button--primary:not(.is-link, .is-text, .is-plain) {
+  --el-button-text-color: var(--color-on-primary);
+  --el-button-hover-text-color: var(--color-on-primary);
+  --el-button-active-text-color: var(--color-on-primary);
+}
+
+html.dark .el-button:is(.el-button--success, .el-button--danger, .el-button--warning):not(.is-plain, .is-link, .is-text) {
+  --el-button-text-color: var(--color-background);
+  --el-button-hover-text-color: var(--color-background);
+  --el-button-hover-bg-color: var(--el-button-bg-color);
+}
+
+html.dark .el-checkbox {
+  --el-checkbox-checked-icon-color: var(--color-on-primary);
+}
+
+html.dark .el-radio-button {
+  --el-radio-button-checked-text-color: var(--color-on-primary);
+}
+
+html.dark .el-radio__input.is-checked .el-radio__inner::after,
+html.dark .el-switch.is-checked .el-switch__action {
+  background-color: var(--color-on-primary);
+}
+
+html.dark .el-pagination.is-background .el-pager li.is-active,
+html.dark .el-date-table td.current:not(.disabled) .el-date-table-cell__text,
+html.dark .el-button.is-plain:is(.el-button--primary, .el-button--success, .el-button--danger, .el-button--warning):hover:not(.is-disabled) {
+  color: var(--color-on-primary);
+}
+
+html .el-input,
+html .el-textarea,
+html .el-select {
+  --el-input-border-color: var(--color-control-border);
+  --el-select-border-color-hover: var(--color-primary);
+  --el-input-hover-border-color: var(--color-primary);
+}
+
+html .el-select__wrapper {
+  --el-border-color: var(--color-control-border);
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { adminColors } from "@/charts/adminColors";
 import { audits, getPortfolioPositionDetail } from "@/api/portfolio";
 import BaseChart from "@/components/market/BaseChart.vue";
 import PortfolioTips from "@/components/portfolio/PortfolioTips.vue";
@@ -77,6 +78,7 @@ const option = computed(() => ({
   },
   grid: { left: 12, right: 24, top: 38, bottom: 18, containLabel: true },
   tooltip: {
+    ...adminColors.value.tooltip,
     trigger: "axis",
     confine: true,
     renderMode: "richText",
@@ -88,15 +90,18 @@ const option = computed(() => ({
     },
   },
   xAxis: {
+    ...adminColors.value.axis,
     type: "category",
     data: records.value.map((item) => formatTradeDate(item.tradeDate)),
     boundaryGap: records.value.length === 1,
-    axisLabel: { interval: "auto", hideOverlap: true },
+    axisLabel: { color: adminColors.value.text, interval: "auto", hideOverlap: true },
   },
   yAxis: {
+    ...adminColors.value.axis,
+    splitLine: adminColors.value.splitLine,
     type: "value",
     name: "元",
-    axisLabel: { formatter: formatChartTick },
+    axisLabel: { color: adminColors.value.text, formatter: formatChartTick },
     min: (extent: { min: number; max: number }) => extent.min === 0 && extent.max === 0 ? -1 : Math.min(0, extent.min),
     max: (extent: { min: number; max: number }) => extent.min === 0 && extent.max === 0 ? 1 : Math.max(0, extent.max),
   },
@@ -104,9 +109,9 @@ const option = computed(() => ({
     show: false,
     dimension: 1,
     pieces: [
-      { gt: 0, color: "#dc2626" },
-      { lt: 0, color: "#0f9f82" },
-      { value: 0, color: "#64748b" },
+      { gt: 0, color: adminColors.value.rise },
+      { lt: 0, color: adminColors.value.fall },
+      { value: 0, color: adminColors.value.text },
     ],
   },
   series: [{

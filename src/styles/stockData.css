@@ -1,8 +1,8 @@
 .stock-admin-page .stock-symbol-cell { display: grid; gap: 2px; }
 .stock-admin-page .stock-symbol-cell strong { font-size: 14px; }
 .stock-admin-page .stock-symbol-cell small { color: var(--color-text-secondary); font-size: 12px; }
-.stock-admin-page .stock-error { margin: 0; padding: 10px 12px; color: #b91c1c; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; font-size: 13px; }
-.stock-admin-page .stock-info { margin: 0; padding: 10px 12px; color: #475569; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-subtle); font-size: 13px; }
+.stock-admin-page .stock-error { margin: 0; padding: 10px 12px; color: var(--color-danger); border: 1px solid var(--color-danger-border); border-radius: 8px; background: var(--color-danger-soft); font-size: 13px; }
+.stock-admin-page .stock-info { margin: 0; padding: 10px 12px; color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-subtle); font-size: 13px; }
 .stock-admin-page .stock-drawer-search { display: flex; gap: 8px; margin: 14px 0; }
 .stock-admin-page .stock-drawer-search .el-input { flex: 1; min-width: 0; }
 .stock-admin-page .stock-drawer-list { display: grid; gap: 8px; }
