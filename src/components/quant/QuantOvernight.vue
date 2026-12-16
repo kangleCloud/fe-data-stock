@@ -694,8 +694,8 @@ onUnmounted(() => {
 .overnight-filter label { color: var(--color-text-secondary); font-size: 13px; }
 .overnight-batch-filter { width: min(100%, 330px); }
 .overnight-date-filter { width: min(100%, 190px); }
-.overnight-date-filter :deep(.el-date-editor) { width: 100%; }
-.overnight-tail-toolbar { flex: 1 1 390px; min-width: 0; }
+.overnight-date-filter :deep(.el-date-editor) { width: 100%; min-height: 44px; }
+.overnight-tail-toolbar { flex: 1 1 524px; min-width: 0; }
 .overnight-tail-toolbar:empty { display: none; }
 .overnight-strategy-filter { width: min(100%, 190px); }
 .overnight-search-filter { width: min(100%, 336px); }
@@ -744,9 +744,8 @@ ul.overnight-warning { padding-inline-start: 30px; }
 .overnight-ai .el-button { justify-self: start; }
 @media (max-width: 560px) {
   .overnight-filter { width: 100%; }
-  .overnight-date-filter { width: min(100%, 134px); }
-  .overnight-views { flex: 1 1 auto; gap: 4px; }
-  .overnight-views > .el-button { padding-inline: 7px; }
+  .overnight-views { width: 100%; }
+  .overnight-views > .el-button { flex: 1; padding-inline: 7px; }
   .overnight-summary, .overnight-card { padding: 9px; }
   .overnight-summary dd { font-size: 17px; }
 }

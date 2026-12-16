@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import AdminTableScroll from "@/components/admin/AdminTableScroll.vue";
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { Search } from "@element-plus/icons-vue";
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 
 import { createQuantJob, getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
+import AdminTableScroll from "@/components/admin/AdminTableScroll.vue";
 import type { QuantJobQuery, QuantTailCandidate, QuantTailCandidateGroup, QuantTailComparison, QuantTailResearchJob, QuantTailResearchResult } from "@/types/quant";
 import {
   formatQuantSecurityName, formatQuantTime, isQuantWeakMarketObservation, QUANT_STATUSES, QUANT_TAIL_COMPARISON_GROUP_LABELS,
@@ -26,10 +27,6 @@ const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFracti
 const signedPercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero" });
 const versionTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium" });
 const qualityLabels: Record<string, string> = { AVAILABLE: "可用", LIMITED: "部分覆盖", UNAVAILABLE: "不可用" };
-const categories: { key: QuantTailCandidateGroup | ""; label: string }[] = [
-  { key: "RANKED", label: "已上榜" }, { key: "WATCH", label: "普通观察" },
-  { key: "UNVERIFIED", label: "待核验" }, { key: "EXCLUDED", label: "已排除" }, { key: "", label: "全部候选" },
-];
 type RecomputeMode = "repair" | "upgrade";
 
 const job = shallowRef<QuantTailResearchJob>();
@@ -52,7 +49,6 @@ const versionsError = ref("");
 const selectedVersionId = ref("");
 const latestVersion = shallowRef<QuantTailResearchJob>();
 const processDetails = ref<HTMLDetailsElement>();
-const candidateResults = ref<HTMLElement>();
 const comparisonOpen = ref(false);
 const comparisons = shallowRef<QuantTailComparison[]>([]);
 const comparisonBusy = ref(false);
@@ -84,10 +80,19 @@ const candidateCount = computed(() => {
 });
 const lateSignal = computed(() => summary.value?.signalStatus === "LATE_SIGNAL"
   || comparisons.value.some(({ status }) => status === "LATE_SIGNAL"));
-const zeroRanked = computed(() => job.value?.status === "SUCCEEDED" && job.value.quality !== "UNAVAILABLE"
-  && (weakMarketObservation.value ? result.value?.weakMarketWatchCount === 0 : result.value?.selectedCount === 0)
-  && (Boolean(summary.value) || result.value?.marketStatus !== "WEAK" || weakMarketObservation.value));
+const weakMarketObservation = computed(() => isQuantWeakMarketObservation(result.value));
 const rankedLabel = computed(() => weakMarketObservation.value ? "弱市观察" : "正式入选");
+const rankedCount = computed(() => weakMarketObservation.value ? result.value?.weakMarketWatchCount : result.value?.selectedCount);
+const zeroRanked = computed(() => job.value?.status === "SUCCEEDED" && job.value.quality !== "UNAVAILABLE"
+  && rankedCount.value === 0
+  && (Boolean(summary.value) || result.value?.marketStatus !== "WEAK" || weakMarketObservation.value));
+const categories = computed(() => [
+  { key: "RANKED", label: rankedLabel.value, count: rankedCount.value },
+  { key: "WATCH", label: "普通观察", count: ordinaryWatchCount.value },
+  { key: "UNVERIFIED", label: "待核验", count: result.value?.unverifiedCount },
+  { key: "EXCLUDED", label: "已排除", count: result.value?.excludedCount },
+  { key: "", label: "全部候选", count: candidateCount.value },
+] as const);
 const previousVersionId = computed(() => result.value?.repairedFromJobId || result.value?.recomputedFromJobId
   || (typeof result.value?.replayedFromJobId === "string" ? result.value.replayedFromJobId : undefined));
 const versionOptions = computed(() => {
@@ -115,7 +120,6 @@ const latestUnshownStatus = computed(() => {
 });
 const emptyMessage = computed(() => props.sourceJobId ? "所选研究批次暂无尾盘联合研究。"
   : props.researchDate ? "所选交易日暂无尾盘联合研究。" : "暂无尾盘联合研究任务。");
-const weakMarketObservation = computed(() => isQuantWeakMarketObservation(result.value));
 const marketLabel = computed(() => weakMarketObservation.value ? "偏弱"
   : result.value?.marketStatus ? QUANT_TAIL_MARKET_LABELS[result.value.marketStatus] : "—");
 const reasons = computed(() => Array.from(new Set(result.value?.reasons ?? [])));
@@ -465,13 +469,6 @@ function searchRows(): void {
   filterRows();
 }
 
-async function openCandidateGroup(group: QuantTailCandidateGroup): Promise<void> {
-  filterRows(group);
-  await nextTick();
-  candidateResults.value?.focus({ preventScroll: true });
-  candidateResults.value?.scrollIntoView({ block: "nearest" });
-}
-
 function versionLabel(item: QuantTailResearchJob): string {
   const version = item.result?.strategyVersion?.match(/\d+$/)?.[0];
   const variant = item.result?.repairedFromJobId ? "补证版" : item.result?.recomputedFromJobId ? "规则重算版"
@@ -621,9 +618,12 @@ onUnmounted(() => clearInterval(timer));
         <form class="tail-search tail-field" role="search" aria-label="联合候选证券搜索" @submit.prevent="searchRows">
           <label for="quant-tail-keyword">证券代码或简称</label>
           <div>
-            <el-input id="quant-tail-keyword" v-model="keywordInput" size="large" :maxlength="100" enterkeyhint="search" />
-            <el-button native-type="submit" size="large">搜索</el-button>
-            <el-button v-if="keyword || keywordInput" size="large" @click="keywordInput = ''; searchRows()">清空</el-button>
+            <el-input id="quant-tail-keyword" v-model="keywordInput" size="large" :maxlength="100" enterkeyhint="search">
+              <template #suffix>
+                <el-button v-if="keyword || keywordInput" link type="primary" @click="keywordInput = ''; searchRows()">清空</el-button>
+              </template>
+            </el-input>
+            <el-button native-type="submit" type="primary" :icon="Search" size="large">搜索</el-button>
           </div>
         </form>
       </div>
@@ -694,7 +694,7 @@ onUnmounted(() => clearInterval(timer));
             <dt>主板涨 / 跌</dt>
             <dd><span class="tail-up">{{ number(result?.upCount) }}</span> / <span class="tail-down">{{ number(result?.downCount) }}</span></dd>
           </div>
-          <div><dt>{{ rankedLabel }}</dt><dd>{{ number(weakMarketObservation ? result?.weakMarketWatchCount : result?.selectedCount) }}</dd></div>
+          <div><dt>{{ rankedLabel }}</dt><dd>{{ number(rankedCount) }}</dd></div>
           <div><dt>待核验</dt><dd>{{ number(result?.unverifiedCount) }}</dd></div>
         </dl>
         <p v-if="detailError" class="tail-warning" role="alert">{{ detailError }} <el-button link type="primary" class="tail-action" @click="loadDetail">重试</el-button></p>
@@ -703,34 +703,27 @@ onUnmounted(() => clearInterval(timer));
           <p v-if="publishedReasons.length">{{ publishedReasons.join("；") }}</p>
           <el-button link type="primary" class="tail-action" @click="showProcess">查看数据覆盖</el-button>
         </div>
-        <div v-else-if="zeroRanked && category === 'RANKED' && !keyword" class="tail-zero" role="status">
-          <strong>{{ weakMarketObservation ? "本次暂无符合条件的弱市观察标的" : "本次暂无正式入选标的" }}</strong>
-          <p v-if="summary?.emptyReason">{{ summary.emptyReason }}</p>
-          <p v-else-if="publishedReasons.length">{{ publishedReasons.join("；") }}</p>
-          <div class="tail-links">
-            <el-button v-if="ordinaryWatchCount" link type="primary" class="tail-action" @click="openCandidateGroup('WATCH')">查看普通观察 {{ number(ordinaryWatchCount) }}</el-button>
-            <el-button v-if="result?.unverifiedCount" link type="primary" class="tail-action" @click="openCandidateGroup('UNVERIFIED')">查看待核验 {{ number(result.unverifiedCount) }}</el-button>
-            <el-button link type="primary" class="tail-action" @click="showProcess">查看筛选过程</el-button>
-          </div>
-        </div>
-        <div v-if="job.quality !== 'UNAVAILABLE'" ref="candidateResults" tabindex="-1" :aria-busy="rowsBusy" class="tail-results">
+        <div v-else :aria-busy="rowsBusy" class="tail-results">
           <div class="tail-result-heading">
-            <component :is="zeroRanked && category === 'RANKED' && !keyword ? 'details' : 'div'" class="tail-classifications">
-              <summary v-if="zeroRanked && category === 'RANKED' && !keyword">更多分类</summary>
-              <nav class="tail-links tail-categories" aria-label="候选分类">
-                <el-button
-                  v-for="item in categories" :key="item.key" text class="tail-action" :aria-pressed="category === item.key"
-                  @click="filterRows(item.key)"
-                >
-                  {{ item.key === "RANKED" ? rankedLabel : item.label }}
-                </el-button>
-              </nav>
-            </component>
-            <span v-if="keyword && total != null && !rowsError">匹配 {{ number(total) }} 只</span>
+            <nav class="tail-categories" aria-label="候选分类">
+              <button
+                v-for="item in categories" :key="item.key" type="button" class="tail-action" :aria-pressed="category === item.key"
+                @click="filterRows(item.key)"
+              >
+                {{ item.label }}<span v-if="!keyword && item.count != null">{{ number(item.count) }}</span>
+              </button>
+            </nav>
+            <span v-if="keyword && total != null && !rowsError" role="status">匹配 {{ number(total) }} 只</span>
           </div>
           <p v-if="rowsError" class="tail-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="tail-action" @click="loadRows">重试</el-button></p>
           <p v-else-if="rowsBusy" role="status">正在读取联合候选…</p>
-          <p v-else-if="!rows.length && (keyword || category !== 'RANKED' || !zeroRanked)" role="status">
+          <div v-else-if="!rows.length && zeroRanked && category === 'RANKED' && !keyword" class="tail-zero" role="status">
+            <strong>{{ weakMarketObservation ? "本次暂无符合条件的弱市观察标的" : "本次暂无正式入选标的" }}</strong>
+            <p v-if="summary?.emptyReason">{{ summary.emptyReason }}</p>
+            <p v-else-if="publishedReasons.length">{{ publishedReasons.join("；") }}</p>
+            <el-button link type="primary" class="tail-action" @click="showProcess">查看筛选过程</el-button>
+          </div>
+          <p v-else-if="!rows.length" role="status">
             {{ keyword ? "没有匹配的证券。" : result?.marketStatus === "UNVERIFIED" ? "证据不足，暂无可确认的联合候选。" : "此分类暂无标的。" }}
           </p>
           <AdminTableScroll v-if="rows.length" class="tail-scroll" label="尾盘联合候选表">
@@ -862,19 +855,18 @@ onUnmounted(() => clearInterval(timer));
 .tail-heading > span, .tail-schedule, .tail-summary dt, .tail-reason span, .tail-security span, .tail-context,
 .tail-result-heading > span, .tail-field { color: var(--color-text-secondary); font-size: 13px; }
 .tail-schedule, .tail-progress { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.tail-toolbar, .tail-links, .tail-result-heading, .tail-risk, .tail-risk > div {
+.tail-toolbar, .tail-categories, .tail-result-heading, .tail-risk, .tail-risk > div {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0;
 }
-.tail-toolbar { align-items: end; }
+.tail-toolbar { align-items: end; gap: 10px 16px; }
 .tail-field { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
 .tail-field select {
   min-height: 44px; max-width: 100%; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
   color: var(--color-text); background: var(--color-surface); padding: 4px 8px;
 }
-.tail-search { flex: 1 1 220px; }
-.tail-search > div { display: flex; gap: 6px; min-width: 0; }
-.tail-search .el-button, .tail-links .el-button { margin: 0; }
-.tail-search .el-input { min-width: 80px; }
+.tail-search { flex: 1 1 240px; max-width: 336px; }
+.tail-search > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.tail-search .el-input, .tail-search .el-button { min-height: 44px; }
 .tail-menu { margin-inline-start: auto; }
 .tail-risk {
   background: var(--color-warning-soft, var(--color-surface-subtle)); border-radius: var(--radius-sm);
@@ -884,10 +876,18 @@ onUnmounted(() => clearInterval(timer));
 .tail-zero, .tail-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .tail-zero { padding-block: 8px; overflow-wrap: anywhere; }
 .tail-zero p { color: var(--color-text-secondary); }
-.tail-links { gap: 4px 8px; }
-.tail-categories .el-button { padding: 5px 8px; }
-.tail-categories .el-button[aria-pressed="true"] { color: var(--color-primary); box-shadow: inset 0 -2px var(--color-primary); font-weight: 650; }
-.tail-classifications summary { min-height: 44px; align-content: center; color: var(--color-text-secondary); cursor: pointer; font-size: 13px; }
+.tail-zero .el-button { justify-self: start; }
+.tail-categories { gap: 4px; }
+.tail-categories button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 12px;
+  border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent;
+  color: var(--color-text-secondary); font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.tail-categories button:hover { background: var(--color-surface-subtle); color: var(--color-text); }
+.tail-categories button[aria-pressed="true"] {
+  color: var(--color-primary); background: var(--color-primary-soft); border-color: currentColor;
+}
+.tail-categories span { font-size: 13px; font-variant-numeric: tabular-nums; }
 .tail-disclosures { min-width: 0; }
 .tail-disclosure { border-top: 1px solid var(--color-border); min-width: 0; overflow-wrap: anywhere; }
 .tail-disclosure > summary {
@@ -922,7 +922,9 @@ ul.tail-warning { padding-inline-start: 28px; }
 .tail-card .el-pagination { margin-block-start: 8px; }
 @media (width < 768px) {
   .tail-optional { display: none; }
-  .tail-toolbar { flex: 1 1 100%; }
+  .tail-field { width: 100%; }
+  .tail-search { max-width: 100%; }
+  .tail-categories button { padding-inline: 8px; }
   .tail-scroll :is(th, td) { padding-inline: 6px; }
 }
 </style>
