@@ -5,9 +5,9 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { createQuantJob, getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
 import type { QuantJobQuery, QuantTailCandidate, QuantTailComparison, QuantTailObservation, QuantTailResearchJob } from "@/types/quant";
 import {
-  formatQuantSecurityName, formatQuantTime, QUANT_STATUSES, QUANT_TAIL_COMPARISON_GROUP_LABELS,
+  formatQuantSecurityName, formatQuantTime, isQuantWeakMarketObservation, QUANT_STATUSES, QUANT_TAIL_COMPARISON_GROUP_LABELS,
   QUANT_TAIL_COMPARISON_STATUS_LABELS, QUANT_TAIL_DECISION_LABELS, QUANT_TAIL_MARKET_LABELS, QUANT_TAIL_PATTERN_LABELS,
-  QUANT_TAIL_PHASE_LABELS, quantRequestId,
+  QUANT_TAIL_PHASE_LABELS, QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE, QUANT_TAIL_WEAK_MARKET_LABEL, QUANT_TAIL_WEAK_MARKET_LIST, quantRequestId,
 } from "@/utils/quant";
 
 const props = defineProps<{ sourceJobId?: string; researchDate?: string; revision: number; canRun?: boolean }>();
@@ -32,7 +32,7 @@ const jobBusy = ref(false);
 const jobError = ref("");
 const rows = shallowRef<QuantTailCandidate[]>([]);
 const page = ref(1);
-const total = ref(0);
+const total = ref<number>();
 const rowsBusy = ref(false);
 const rowsError = ref("");
 const comparisons = shallowRef<QuantTailComparison[]>([]);
@@ -59,7 +59,7 @@ const inFlight = computed(() => active(job.value));
 const recomputeInFlight = computed(() => active(recomputeJob.value));
 const recomputeMode = computed<RecomputeMode | undefined>(() => {
   if (!props.canRun || job.value?.status !== "SUCCEEDED") return undefined;
-  if (result.value?.repairable && (job.value.quality === "LIMITED" || job.value.quality === "UNAVAILABLE")) return "repair";
+  if (result.value?.repairable) return "repair";
   if (job.value.quality === "LIMITED" && result.value?.marketStatus === "READY" && result.value.strategyVersion === "short-sector-tail-1") return "upgrade";
   return undefined;
 });
@@ -75,7 +75,9 @@ const latestUnshownStatus = computed(() => {
 });
 const emptyMessage = computed(() => props.sourceJobId ? "所选研究批次暂无尾盘联合研究。"
   : props.researchDate ? "所选交易日暂无尾盘联合研究。" : "暂无尾盘联合研究任务。");
-const marketLabel = computed(() => result.value?.marketStatus ? QUANT_TAIL_MARKET_LABELS[result.value.marketStatus] : "—");
+const weakMarketObservation = computed(() => isQuantWeakMarketObservation(result.value));
+const marketLabel = computed(() => weakMarketObservation.value ? "偏弱"
+  : result.value?.marketStatus ? QUANT_TAIL_MARKET_LABELS[result.value.marketStatus] : "—");
 const reasons = computed(() => Array.from(new Set(result.value?.reasons ?? [])));
 const minuteCoverage = computed(() => result.value?.minuteCoverage);
 const minuteGapNote = computed(() => {
@@ -99,15 +101,34 @@ const minuteVerificationNote = computed(() => {
     continuousAcceptedCount > 0 ? `连续竞价容缺核验通过 ${number(continuousAcceptedCount)} 只` : "",
   ].filter(Boolean).join(" · ");
 });
-const publishedReasons = computed(() => minuteCoverage.value && result.value?.nonMinuteReasons
-  ? Array.from(new Set(result.value.nonMinuteReasons)) : reasons.value);
+const publishedReasons = computed(() => {
+  const availableReasons = minuteCoverage.value && result.value?.nonMinuteReasons
+    ? Array.from(new Set(result.value.nonMinuteReasons)) : reasons.value;
+  return weakMarketObservation.value ? availableReasons.filter((reason) => reason !== result.value?.marketReason) : availableReasons;
+});
 const showCoverageFallback = computed(() => job.value?.quality === "LIMITED" && !publishedReasons.value.length && !minuteGapNote.value);
 const repairSelectionNote = computed(() => {
   const before = repairSource.value?.result?.selectedCount;
   const after = result.value?.selectedCount;
   if (!Number.isFinite(before) || !Number.isFinite(after)) return "";
+  if (weakMarketObservation.value) return `正式入选 ${number(before)} → ${number(after)}`;
   return before === after ? "入选数不变" : `入选 ${number(before)} → ${number(after)}`;
 });
+const repairWeakMarketNote = computed(() => {
+  const before = repairSource.value?.result;
+  if (!weakMarketObservation.value || !before) return "";
+  const previousCount = before.weakMarketWatchCount == null ? "未计算" : number(before.weakMarketWatchCount);
+  return `弱市观察榜 ${previousCount} → ${number(result.value?.weakMarketWatchCount)}`;
+});
+const repairUnverifiedNote = computed(() => {
+  const before = repairSource.value?.result?.unverifiedCount;
+  const after = result.value?.unverifiedCount;
+  return before == null || after == null ? "" : `联合待核验 ${number(before)} → ${number(after)}`;
+});
+const repairSummary = computed(() => [
+  minuteCoverage.value?.reconciledCount ? `补证恢复 ${number(minuteCoverage.value.reconciledCount)} 只` : "",
+  repairSelectionNote.value, repairWeakMarketNote.value, repairUnverifiedNote.value,
+].filter(Boolean).join(" · "));
 const repairCoverageNote = computed(() => {
   const before = qualityLabels[repairSource.value?.quality ?? ""];
   const after = qualityLabels[job.value?.quality ?? ""];
@@ -160,7 +181,7 @@ function resetResult(): void {
   ++comparisonVersion;
   rows.value = [];
   page.value = 1;
-  total.value = 0;
+  total.value = undefined;
   rowsBusy.value = false;
   rowsError.value = "";
   comparisons.value = [];
@@ -409,7 +430,7 @@ onUnmounted(() => clearInterval(timer));
   <section class="tail-research" aria-label="尾盘联合排名" :aria-busy="jobBusy && !job">
     <section class="page-panel tail-card" aria-labelledby="tail-ranking-title">
       <header class="tail-heading">
-        <h2 id="tail-ranking-title">尾盘联合排名</h2>
+        <h2 id="tail-ranking-title">{{ weakMarketObservation ? QUANT_TAIL_WEAK_MARKET_LIST : "尾盘联合排名" }}</h2>
         <span v-if="shownResearchDate">交易日 <time :datetime="shownResearchDate">{{ shownResearchDate }}</time></span>
         <span v-if="result?.signalAt">发布时间 <time :datetime="result.signalAt">{{ formatQuantTime(result.signalAt) }}</time></span>
         <span v-if="result?.recomputedFromJobId">按新版规则重算</span>
@@ -442,13 +463,21 @@ onUnmounted(() => clearInterval(timer));
       </template>
       <p v-else-if="job?.status === 'FAILED'" role="alert" class="tail-warning">{{ job.error || "联合研究执行失败" }}</p>
       <template v-else-if="job?.status === 'SUCCEEDED'">
+        <p v-if="weakMarketObservation" role="status" class="tail-warning tail-market-warning">
+          <strong>{{ QUANT_TAIL_WEAK_MARKET_LABEL }}</strong>
+          <span v-if="result?.marketReason">{{ result.marketReason }}</span>
+        </p>
         <dl v-if="job.quality !== 'UNAVAILABLE' || result?.benchmarkReturn != null" class="tail-summary" aria-label="市场及联合入选概况">
           <div><dt>市场判断</dt><dd>{{ marketLabel }}</dd></div>
           <div><dt>沪深 300 涨跌幅</dt><dd>{{ number(result?.benchmarkReturn, signedPercent) }}</dd></div>
           <div v-if="result?.shanghaiReturn != null"><dt>上证指数涨跌幅</dt><dd>{{ number(result.shanghaiReturn, signedPercent) }}</dd></div>
           <div><dt>主板上涨 / 下跌</dt><dd>{{ number(result?.upCount) }} / {{ number(result?.downCount) }}</dd></div>
           <div><dt>主板待核验</dt><dd>{{ number(result?.unknownCount) }}</dd></div>
-          <div><dt>联合入选</dt><dd>{{ number(result?.selectedCount) }}</dd></div>
+          <div v-if="weakMarketObservation && total != null"><dt>原短期候选</dt><dd>{{ number(total) }}</dd></div>
+          <div><dt>{{ weakMarketObservation ? "正式入选" : "联合入选" }}</dt><dd>{{ number(result?.selectedCount) }}</dd></div>
+          <div v-if="weakMarketObservation"><dt>{{ QUANT_TAIL_WEAK_MARKET_LIST }}</dt><dd>{{ number(result?.weakMarketWatchCount) }}</dd></div>
+          <div v-if="weakMarketObservation && result?.watchCount != null"><dt>观察合计</dt><dd>{{ number(result.watchCount) }}</dd></div>
+          <div v-if="weakMarketObservation && result?.excludedCount != null"><dt>联合排除</dt><dd>{{ number(result.excludedCount) }}</dd></div>
           <div v-if="result?.unverifiedCount != null"><dt>联合待核验</dt><dd>{{ number(result.unverifiedCount) }}</dd></div>
         </dl>
         <ul v-if="publishedReasons.length || minuteGapNote || showCoverageFallback || job.quality === 'UNAVAILABLE'" class="tail-warning" aria-label="联合研究数据说明">
@@ -463,10 +492,8 @@ onUnmounted(() => clearInterval(timer));
           :aria-label="result?.repairedFromJobId ? '补证重算前后对照' : '补证说明'" :aria-busy="repairSourceBusy"
         >
           <summary>
-            <strong v-if="minuteCoverage?.reconciledCount">补证恢复 {{ number(minuteCoverage.reconciledCount) }} 只</strong>
-            <span v-if="repairSelectionNote">{{ minuteCoverage?.reconciledCount ? ' · ' : '' }}{{ repairSelectionNote }}</span>
-            <span v-else-if="!minuteCoverage?.reconciledCount">补证结果</span>
-            <span v-if="repairSourceError"> · 入选对照读取失败</span>
+            <strong>{{ repairSummary || "补证结果" }}</strong>
+            <span v-if="repairSourceError"> · 补证前结果读取失败</span>
           </summary>
           <div class="tail-repair-detail">
             <p v-if="minuteCoverage?.reconciledCount">通过新浪 5/15 分钟量额对账，恢复尾盘判定。</p>
@@ -480,31 +507,38 @@ onUnmounted(() => clearInterval(timer));
           </div>
         </details>
         <div :aria-busy="rowsBusy">
+          <p
+            v-if="weakMarketObservation && result?.weakMarketWatchCount === 0 && job.quality !== 'UNAVAILABLE'
+              && !publishedReasons.length && !result.unverifiedCount"
+            role="status"
+          >
+            本批次暂无弱市观察标的。
+          </p>
           <p v-if="rowsError" class="tail-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="tail-action" @click="loadRows">重试</el-button></p>
           <p v-else-if="rowsBusy" role="status">正在读取联合候选…</p>
           <p v-else-if="!rows.length && job.quality !== 'UNAVAILABLE' && result?.marketStatus !== 'WEAK'" role="status">
             {{ result?.marketStatus === "UNVERIFIED" || job.quality === "LIMITED" ? "证据不足，暂无可确认的联合候选。" : "该批次没有符合联合条件的候选。" }}
           </p>
-          <p v-else-if="rows.length && result?.selectedCount === 0" role="status">该批次无联合入选，表内列明各标的结论。</p>
+          <p v-else-if="!weakMarketObservation && rows.length && result?.selectedCount === 0" role="status">该批次无联合入选，表内列明各标的结论。</p>
           <AdminTableScroll v-if="rows.length" class="tail-scroll" label="尾盘联合候选表">
             <table>
               <thead>
                 <tr>
-                  <th scope="col">联合排名</th><th scope="col">原短期排名</th><th scope="col">证券</th><th scope="col">申万一级行业</th>
+                  <th scope="col">{{ weakMarketObservation ? "弱市观察排名" : "联合排名" }}</th><th scope="col">原短期排名</th><th scope="col">证券</th><th scope="col">申万一级行业</th>
                   <th scope="col">已核验同业上涨（剔除该股）</th><th scope="col">较行业超额</th><th scope="col">联合分</th>
                   <th scope="col">尾盘形态</th><th scope="col">结论及原因</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in rows" :key="row.symbol">
-                  <td class="tail-number">{{ number(row.rank) }}</td><td class="tail-number">{{ number(row.shortRank) }}</td>
+                  <td class="tail-number">{{ number(weakMarketObservation ? row.weakMarketRank : row.rank) }}</td><td class="tail-number">{{ number(row.shortRank) }}</td>
                   <th scope="row" class="tail-security">{{ formatQuantSecurityName(row.securityName) }} <span>{{ row.symbol }}</span></th>
                   <td>{{ row.industryName || row.industryCode || "—" }}</td>
                   <td class="tail-number">{{ peerLabel(row) }}<span v-if="row.peerUnknownCount" class="tail-context">{{ number(row.peerUnknownCount) }} 只待核验</span></td>
                   <td class="tail-number">{{ number(row.industryExcessReturn, signedPercent) }}</td>
                   <td class="tail-number">{{ number(row.score, decimal) }}</td><td>{{ row.pattern ? QUANT_TAIL_PATTERN_LABELS[row.pattern] : "—" }}</td>
                   <td class="tail-reason">
-                    <strong>{{ QUANT_TAIL_DECISION_LABELS[row.decision] }}</strong><span v-if="row.reason">{{ row.reason }}</span>
+                    <strong>{{ weakMarketObservation && row.weakMarketRank != null ? "弱市观察" : QUANT_TAIL_DECISION_LABELS[row.decision] }}</strong><span v-if="row.reason">{{ row.reason }}</span>
                     <span v-if="row.minuteCoverage?.anchorFallbackAt">
                       备用锚点 <time :datetime="row.minuteCoverage.anchorFallbackAt">{{ formatMinuteTime(row.minuteCoverage.anchorFallbackAt) }}</time>
                     </span>
@@ -526,7 +560,7 @@ onUnmounted(() => clearInterval(timer));
             </table>
           </AdminTableScroll>
           <el-pagination
-            v-if="total > PAGE_SIZE" :current-page="page" :page-size="PAGE_SIZE" :total="total" :pager-count="5"
+            v-if="total != null && total > PAGE_SIZE" :current-page="page" :page-size="PAGE_SIZE" :total="total" :pager-count="5"
             layout="prev, pager, next" aria-label="联合候选分页" @current-change="changePage"
           />
         </div>
@@ -539,6 +573,7 @@ onUnmounted(() => clearInterval(timer));
         <span v-if="nextTradeDate">交易日 <time :datetime="nextTradeDate">{{ nextTradeDate }}</time></span>
         <el-button v-if="canRefreshComparison && !comparisonError" link type="primary" class="tail-action" :disabled="comparisonBusy" @click="loadComparison">刷新对照</el-button>
       </header>
+      <p v-if="weakMarketObservation" class="tail-context">{{ QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE }}</p>
       <p v-if="comparisonError" class="tail-warning" role="alert">{{ comparisonError }} <el-button link type="primary" class="tail-action" @click="loadComparison">重试</el-button></p>
       <p v-else-if="comparisonBusy && !comparisons.length" role="status">正在读取次日对照…</p>
       <p v-else-if="!comparisons.length" role="status">暂无次日对照结果。</p>
@@ -552,7 +587,7 @@ onUnmounted(() => clearInterval(timer));
           </thead>
           <tbody>
             <tr v-for="row in comparisons" :key="row.group">
-              <th scope="row">{{ QUANT_TAIL_COMPARISON_GROUP_LABELS[row.group] }}</th>
+              <th scope="row">{{ weakMarketObservation && row.group === "TAIL" ? QUANT_TAIL_WEAK_MARKET_LIST : QUANT_TAIL_COMPARISON_GROUP_LABELS[row.group] }}</th>
               <td class="tail-number">{{ number(row.sampleCount) }} / {{ number(row.candidateCount) }}</td>
               <td class="tail-number">{{ number(row.medianOpenPremium, signedPercent) }}</td>
               <td class="tail-number">{{ number(row.positiveOpenRate, percent) }}</td>
@@ -567,7 +602,7 @@ onUnmounted(() => clearInterval(timer));
 </template>
 
 <style scoped>
-.tail-research, .tail-card { display: grid; gap: 12px; min-width: 0; }
+.tail-research, .tail-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .tail-card { padding: 14px; color: var(--color-text); }
 .tail-card :is(h2, h3, p, dl) { margin: 0; }
 .tail-card h2 { font-size: 17px; }
@@ -583,6 +618,7 @@ onUnmounted(() => clearInterval(timer));
 .tail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px 16px; }
 .tail-summary dd { margin: 3px 0 0; font-weight: 650; }
 .tail-warning { border-inline-start: 3px solid var(--color-warning); background: var(--color-warning-soft, var(--color-surface-subtle)); padding: 7px 10px; margin: 0; }
+.tail-market-warning { display: grid; gap: 3px; overflow-wrap: anywhere; }
 ul.tail-warning { padding-inline-start: 28px; }
 .tail-action:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .tail-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }

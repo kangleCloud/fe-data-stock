@@ -7,10 +7,11 @@ import QuantAiTradePlan from "@/components/quant/QuantAiTradePlan.vue";
 import type { QuantJob, QuantRecord, QuantResultValue, QuantSection } from "@/types/quant";
 import {
   formatQuantFactorContribution, formatQuantFactorDiagnostics, formatQuantFactorPercentile, formatQuantFactorValue,
-  formatQuantSecurityName, formatQuantSource, formatQuantTime, isFundamentalsCollection, isOvernightDailyBacktest, QUANT_RESEARCH_COVERAGE_LABELS,
+  formatQuantSecurityName, formatQuantSource, formatQuantTime, isFundamentalsCollection, isOvernightDailyBacktest, isQuantWeakMarketObservation, QUANT_RESEARCH_COVERAGE_LABELS,
   QUANT_STATUSES, QUANT_STRATEGIES, QUANT_WARMUP_LABEL, quantCandidateStatus, quantExemptionReason,
   QUANT_TAIL_COMPARISON_GROUP_LABELS, QUANT_TAIL_COMPARISON_STATUS_LABELS, QUANT_TAIL_DECISION_LABELS, QUANT_TAIL_MARKET_LABELS,
-  QUANT_TAIL_PATTERN_LABELS, QUANT_TAIL_PHASE_LABELS, quantFactorLabel, quantFactorMissing, quantJobLabel, quantResearchDate,
+  QUANT_TAIL_PATTERN_LABELS, QUANT_TAIL_PHASE_LABELS, QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE, QUANT_TAIL_WEAK_MARKET_LABEL, QUANT_TAIL_WEAK_MARKET_LIST,
+  quantFactorLabel, quantFactorMissing, quantJobLabel, quantResearchDate,
 } from "@/utils/quant";
 
 const BaseChart = defineAsyncComponent(() => import("@/components/market/BaseChart.vue"));
@@ -101,6 +102,7 @@ const fieldNames: Record<string, string> = {
   evaluatedCandidateCount: "已评估入选记录", sourceCandidateCount: "原排名入选记录",
   tradeCount: "模拟成交笔数",
   marketStatus: "市场判断", shanghaiReturn: "上证指数涨跌幅", strategyVersion: "策略版本", selectedCount: "联合入选", upCount: "上涨家数", downCount: "下跌家数", unknownCount: "待核验家数",
+  weakMarketRank: "弱市观察排名", weakMarketWatchCount: QUANT_TAIL_WEAK_MARKET_LIST, watchCount: "观察合计", excludedCount: "联合排除", unverifiedCount: "联合待核验",
   shortRank: "原短期排名", industryName: "申万一级行业", peerUpCount: "已核验同业上涨", peerCount: "已核验同业", peerUpRatio: "已核验同业上涨占比", peerUnknownCount: "待核验同业",
   industryExcessReturn: "较行业超额", pattern: "尾盘形态", decision: "联合结论", nextTradeDate: "次日交易日", sampleCount: "有效样本",
   medianOpenPremium: "开盘溢价中位数", positiveOpenRate: "正开盘溢价比例", meanOpenToCloseReturn: "开盘至收盘平均收益",
@@ -115,7 +117,7 @@ const overnightLabels: Record<string, string> = {
 const summaryFields: Record<QuantJob["kind"], string[]> = {
   COLLECT: ["dataType", "mode", "tradeDate", "requestedStartDate", "requestedEndDate", "source", "sourceFunction", "selectionMethod", "sourceWindowFrom", "sourceWindowTo", "coverageFrom", "coverageTo", "rowCount", "sourceCounts", "amountSupplementCount", "remainingGapCount", "dataVersion"],
   RESEARCH: ["universeCount", "verifiedCount", "riskCount", "warmupCount", "insufficientDataCount", "candidateCount", "eligibleCount", "sourceCounts", "amountSupplementCount", "remainingGapCount", "dataVersion", "factorVersion", "replayedFromJobId"],
-  TAIL_RESEARCH: ["phase", "scheduledPublishAt", "evidenceCutoff", "repairEvidenceCutoff", "marketStatus", "benchmarkReturn", "shanghaiReturn", "upCount", "downCount", "unknownCount", "selectedCount", "sourceJobId", "strategyVersion", "dataVersion", "replayedFromJobId", "recomputedFromJobId", "repairedFromJobId"],
+  TAIL_RESEARCH: ["phase", "scheduledPublishAt", "evidenceCutoff", "repairEvidenceCutoff", "marketStatus", "benchmarkReturn", "shanghaiReturn", "upCount", "downCount", "unknownCount", "selectedCount", "weakMarketWatchCount", "watchCount", "excludedCount", "unverifiedCount", "sourceJobId", "strategyVersion", "dataVersion", "replayedFromJobId", "recomputedFromJobId", "repairedFromJobId"],
   BACKTEST: ["assetType", "group", "strategy", "benchmark", "universeCount", "sourceJobId", "backtestVersion", "dataVersion", "factorVersion", "replayedFromJobId"],
   AI_ANALYSIS: ["model", "resultJobId", "symbol", "strategy"],
 };
@@ -158,6 +160,7 @@ const result = computed(() => props.job.result);
 const isFundamentals = computed(() => isFundamentalsCollection(props.job));
 const isOvernightDaily = computed(() => isOvernightDailyBacktest(props.job));
 const isTailResearch = computed(() => props.job.kind === "TAIL_RESEARCH");
+const weakMarketObservation = computed(() => isTailResearch.value && isQuantWeakMarketObservation(result.value));
 const isBigTrades = computed(() => props.job.kind === "COLLECT" && result.value?.dataType === "TRADES");
 const sections = computed(() => {
   if (isFundamentals.value) return [];
@@ -169,6 +172,7 @@ const summary = computed(() => (isFundamentals.value
   ? ["dataType", "symbol", "checkedAt", "financials", "reportCount", "announcements", "announcementCount"]
   : isOvernightDaily.value ? overnightSummaryFields : summaryFields[props.job.kind]).flatMap((key) => {
   const value = key === "financials" || key === "announcements" ? record(result.value?.sourceStatus)?.[key] : result.value?.[key];
+  if (key === "weakMarketWatchCount" && !weakMarketObservation.value) return [];
   const label = columnLabel(key);
   if (key === "strategy" && !value && props.job.kind === "AI_ANALYSIS" && result.value?.tradePlan) return [{ key, label, value: "综合" }];
   if (key === "sourceCounts") {
@@ -189,9 +193,17 @@ const dailyMetrics = computed(() => {
 });
 const dailyCosts = computed(() => isOvernightDaily.value ? record(result.value?.costs) : undefined);
 const dailyReferenceQuantity = computed(() => record(result.value?.metrics)?.referenceQuantity);
-const reasons = computed(() => readStrings(result.value?.reasons));
+const reasons = computed(() => readStrings(result.value?.reasons)
+  .filter((reason) => !weakMarketObservation.value || reason !== result.value?.marketReason));
 const researchDate = computed(() => quantResearchDate(props.job));
 const unavailable = computed(() => props.job.status === "SUCCEEDED" && props.job.quality === "UNAVAILABLE");
+const originalShortCount = computed(() => {
+  if (!weakMarketObservation.value || unavailable.value) return undefined;
+  const counts = [result.value?.selectedCount, result.value?.watchCount, result.value?.excludedCount, result.value?.unverifiedCount];
+  if (counts.every((value) => typeof value === "number")) return counts.reduce((sum, value) => sum + value, 0);
+  if (props.section === "candidates" && !props.rowsBusy && !props.rowsError) return props.total;
+  return undefined;
+});
 const limitations = computed(() => readStrings(result.value?.limitations));
 const references = computed(() => Array.isArray(result.value?.references)
   ? result.value.references.map(referenceText).filter(Boolean) : []);
@@ -249,7 +261,7 @@ const columns = computed(() => {
   const configured = isTailResearch.value && props.section === "candidates" ? tailCandidateFields
     : (isOvernightDaily.value ? overnightTableFields[props.section] : undefined) ?? tableFields[props.section];
   const hasCandidateStatus = props.section === "candidates" && displayedRows.value.some((row) => typeof row.coverageStatus === "string");
-  return configured.filter((key) => {
+  return configured.map((key) => weakMarketObservation.value && props.section === "candidates" && key === "rank" ? "weakMarketRank" : key).filter((key) => {
     if ((props.phaseMode && key === "phase") || (hasCandidateStatus && key === "eligible")) return false;
     if (key === "coverageStatus") return hasCandidateStatus;
     if (key === "securityName") return displayedRows.value.some((row) => Object.hasOwn(row, "symbol"));
@@ -313,6 +325,8 @@ function formatValue(value: QuantResultValue | undefined, field = ""): string {
   if (field === "source" || field === "amountSource") return formatQuantSource(value);
   if (field === "factor") return quantFactorLabel(value);
   if (field === "mode") return value === "RECHECK" ? "重新校验" : "补齐缺口";
+  if (weakMarketObservation.value && field === "marketStatus") return "偏弱";
+  if (weakMarketObservation.value && field === "group" && value === "TAIL") return QUANT_TAIL_WEAK_MARKET_LIST;
   if (isTailResearch.value && (field !== "status" || props.section === "comparison")) {
     const label = tailValueLabels[field]?.[value];
     if (label) return label;
@@ -321,6 +335,7 @@ function formatValue(value: QuantResultValue | undefined, field = ""): string {
 }
 
 function formatRowValue(row: QuantRecord, field: string): string {
+  if (weakMarketObservation.value && field === "decision" && typeof row.weakMarketRank === "number") return "弱市观察";
   if (field === "securityName") return formatQuantSecurityName(row.securityName);
   if (field === "diagnostics") return formatQuantFactorDiagnostics(row) || "—";
   if (props.section === "factors" && field === "status" && quantFactorMissing(row)) return "缺失";
@@ -352,12 +367,13 @@ function columnLabel(field: string): string {
   if (field === "volume" && isBigTrades.value) return "成交量（股）";
   if (isTailResearch.value && field === "phase") return "发布阶段";
   if (isTailResearch.value && field === "candidateCount") return "对照候选数";
+  if (weakMarketObservation.value && field === "selectedCount") return "正式入选";
   if (isOvernightDaily.value && overnightLabels[field]) return overnightLabels[field];
   return fieldNames[field] ?? field;
 }
 
 const numericColumns = new Set([
-  "rank", "score", "rowCount", "open", "high", "low", "close", "price", "volume", "amount", "turnover",
+  "rank", "weakMarketRank", "score", "rowCount", "open", "high", "low", "close", "price", "volume", "amount", "turnover",
   "amountSourceVolume", "amountVolumeDifference", "quantity", "returnRate",
 ]);
 
@@ -396,6 +412,10 @@ const columnWidths: Partial<Record<string, number>> = {
 
     <p v-if="replayError" class="quant-notice quant-notice-danger" role="alert"><el-icon><Warning /></el-icon>{{ replayError }}</p>
     <p v-if="replayExpired" class="quant-notice">原始输入已到期或不可用，历史结果仍可查阅。</p>
+    <p v-if="weakMarketObservation" class="quant-notice quant-weak-market" role="status">
+      <strong>{{ QUANT_TAIL_WEAK_MARKET_LABEL }}</strong>
+      <span v-if="typeof result?.marketReason === 'string' && result.marketReason">{{ result.marketReason }}</span>
+    </p>
 
     <section v-if="unavailable && job.kind === 'RESEARCH'" class="quant-unavailable" aria-label="不可用研究结果">
       <el-alert
@@ -408,6 +428,9 @@ const columnWidths: Partial<Record<string, number>> = {
     <dl v-else-if="summary.length" class="quant-summary">
       <div v-for="item in summary" :key="item.key">
         <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+      </div>
+      <div v-if="originalShortCount != null">
+        <dt>原短期候选</dt><dd>{{ formatValue(originalShortCount) }}</dd>
       </div>
     </dl>
 
@@ -456,6 +479,14 @@ const columnWidths: Partial<Record<string, number>> = {
           {{ tab.label }}
         </el-button>
       </div>
+      <p v-if="weakMarketObservation && section === 'comparison'" class="quant-detail-empty">{{ QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE }}</p>
+      <p
+        v-if="weakMarketObservation && section === 'candidates' && result?.weakMarketWatchCount === 0
+          && !unavailable && !reasons.length && !result.unverifiedCount"
+        class="quant-detail-empty" role="status"
+      >
+        本批次暂无弱市观察标的。
+      </p>
       <div v-if="rowsError" class="quant-notice quant-notice-danger" role="alert">
         <el-icon><Warning /></el-icon><span>{{ rowsError }}</span><el-button text @click="emit('reloadRows')">重试</el-button>
       </div>
@@ -524,6 +555,7 @@ const columnWidths: Partial<Record<string, number>> = {
 .quant-notice-danger { color: var(--color-danger); }
 .quant-reasons { margin: 0; padding: 8px 12px 8px 30px; border-left: 3px solid var(--color-warning); background: var(--color-surface-subtle); color: var(--color-text); font-size: 13px; }
 .quant-reasons li + li { margin-top: 3px; }
+.quant-weak-market { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .quant-phases { display: grid; gap: 9px; }
 .quant-phase { overflow: hidden; display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); }
 .quant-phase-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; }

@@ -10,6 +10,13 @@ export const QUANT_MANUAL_KINDS = ["COLLECT", "RESEARCH", "BACKTEST", "AI_ANALYS
 export const QUANT_TAIL_MARKET_LABELS: Record<QuantTailMarketStatus, string> = {
   READY: "可评估", WEAK: "市场偏弱，等待", UNVERIFIED: "市场证据待核验",
 };
+export const QUANT_TAIL_WEAK_MARKET_LABEL = "市场偏弱 · 仅供观察";
+export const QUANT_TAIL_WEAK_MARKET_LIST = "弱市观察榜";
+export const QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE = "三组次日表现仅供弱市研究。";
+
+export function isQuantWeakMarketObservation(result?: QuantRecord | null): boolean {
+  return result?.marketStatus === "WEAK" && typeof result.weakMarketWatchCount === "number";
+}
 
 export const QUANT_TAIL_PHASE_LABELS: Record<QuantTailPhase, string> = {
   INDUSTRY: "准备行业证据", WAIT_RESEARCH: "等待原短期排名", STOCK_MINUTES: "验证个股分钟行情", WAIT_PUBLISH: "等待定时发布", PUBLISHED: "已发布",

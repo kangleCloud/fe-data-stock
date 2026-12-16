@@ -122,12 +122,16 @@ export interface QuantTailResearchResult extends QuantRecord {
   strategyVersion?: string;
   dataVersion?: string;
   marketStatus?: QuantTailMarketStatus;
+  marketReason?: string | null;
   benchmarkReturn?: number | null;
   shanghaiReturn?: number | null;
   upCount?: number;
   downCount?: number;
   unknownCount?: number;
   selectedCount?: number;
+  weakMarketWatchCount?: number;
+  watchCount?: number;
+  excludedCount?: number;
   unverifiedCount?: number;
   minuteCoverage?: QuantTailMinuteCoverage;
   reasons?: string[];
@@ -146,6 +150,7 @@ export interface QuantTailCandidate extends QuantRecord {
   symbol: string;
   securityName?: string | null;
   rank?: number | null;
+  weakMarketRank?: number | null;
   shortRank?: number | null;
   industryCode?: string | null;
   industryName?: string | null;
