@@ -14,6 +14,7 @@ const page = ref(1);
 const busy = ref(false);
 const error = ref("");
 let version = 0;
+defineExpose({ reload: () => { if (filters.symbol) void load(page.value); } });
 
 watch(filters, () => {
   ++version;

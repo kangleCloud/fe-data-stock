@@ -13,7 +13,7 @@ const props = defineProps<{
   sourceSymbol?: string;
   sourceStrategy?: QuantStrategy;
 }>();
-const emit = defineEmits<{ submit: [draft: QuantDraft] }>();
+const emit = defineEmits<{ submit: [draft: QuantDraft]; cancel: [] }>();
 
 const kind = ref<QuantManualJobKind>(props.initialKind);
 const collect = reactive({
@@ -38,13 +38,17 @@ const overnightRange = reactive<QuantDates>({ startDate: "", endDate: "" });
 const ai = reactive({ resultJobId: props.sourceJobId ?? "", symbol: props.sourceSymbol ?? "" });
 const aiStrategy = computed(() => ai.symbol.trim() ? props.sourceStrategy : undefined);
 type CostKey = keyof QuantOvernightDailyCost;
-const costs = reactive<Record<CostKey, string>>({
-  buyCommission: "0.0001", sellCommission: "0.0001", sellTax: "0.0005", slippagePerShare: "0.01", minCommission: "0",
-});
+const DEFAULT_COSTS: Record<CostKey, string> = {
+  buyCommission: "0.01", sellCommission: "0.01", sellTax: "0.05", slippagePerShare: "0.01", minCommission: "0",
+};
+const costs = reactive({ ...DEFAULT_COSTS });
 const costFields: [CostKey, string][] = [
-  ["buyCommission", "买入佣金费率"], ["sellCommission", "卖出佣金费率"], ["sellTax", "卖出税率"],
+  ["buyCommission", "买入佣金（%）"], ["sellCommission", "卖出佣金（%）"], ["sellTax", "卖出税率（%）"],
   ["slippagePerShare", "滑点（元/股）"], ["minCommission", "最低佣金（元）"],
 ];
+const defaultCommission = computed(() => costs.buyCommission === DEFAULT_COSTS.buyCommission
+  && costs.sellCommission === DEFAULT_COSTS.sellCommission && costs.minCommission === DEFAULT_COSTS.minCommission);
+const customCosts = ref<HTMLDetailsElement>();
 const error = ref("");
 const errorText = ref<HTMLElement>();
 
@@ -62,8 +66,8 @@ function readCost(input: string): number {
 
 function readCosts(): QuantOvernightDailyCost {
   return {
-    buyCommission: readCost(costs.buyCommission), sellCommission: readCost(costs.sellCommission),
-    sellTax: readCost(costs.sellTax), minCommission: readCost(costs.minCommission),
+    buyCommission: readCost(costs.buyCommission) / 100, sellCommission: readCost(costs.sellCommission) / 100,
+    sellTax: readCost(costs.sellTax) / 100, minCommission: readCost(costs.minCommission),
     slippagePerShare: readCost(costs.slippagePerShare),
   };
 }
@@ -112,6 +116,7 @@ async function submit() {
   const draft = buildDraft();
   error.value = validateQuantDraft(draft);
   if (error.value) {
+    if (draft.kind === "BACKTEST" && customCosts.value && /交易成本|费率/.test(error.value)) customCosts.value.open = true;
     await nextTick();
     errorText.value?.focus();
     return;
@@ -123,7 +128,7 @@ async function submit() {
 <template>
   <form class="quant-form" :aria-busy="busy" novalidate @submit.prevent="submit">
     <fieldset :disabled="busy" class="quant-form-fields">
-      <div class="quant-field">
+      <div v-if="initialKind !== 'BACKTEST'" class="quant-field">
         <label for="quant-job-kind">任务类型</label>
         <el-select size="large" id="quant-job-kind" v-model="kind" :disabled="busy" aria-label="任务类型">
           <el-option v-for="key in QUANT_MANUAL_KINDS" :key="key" :value="key" :label="key === 'RESEARCH' ? '自定义研究' : QUANT_KINDS[key]" />
@@ -203,12 +208,19 @@ async function submit() {
         </fieldset>
         <fieldset class="quant-form-group">
           <legend>交易成本</legend>
-          <p class="quant-form-hint">默认万一免五。费率 0.0001 表示 0.01%，滑点按每股金额填写。</p>
-          <div class="quant-form-grid">
-            <label v-for="[key, label] in costFields" :key="key" class="quant-field">
-              <span>{{ label }}</span><el-input v-model.trim="costs[key]" size="large" inputmode="decimal" :disabled="busy" :aria-label="label" />
-            </label>
-          </div>
+          <p class="quant-form-hint">
+            {{ defaultCommission ? "万一免五（买入、卖出各 0.01%，最低佣金 0 元）" : `买入 ${costs.buyCommission}% · 卖出 ${costs.sellCommission}% · 最低佣金 ${costs.minCommission} 元` }}
+            · 卖出税率 {{ costs.sellTax }}% · 滑点 {{ costs.slippagePerShare }} 元/股
+          </p>
+          <details ref="customCosts" class="quant-cost-details">
+            <summary>自定义交易成本</summary>
+            <div class="quant-form-grid">
+              <label v-for="[key, label] in costFields" :key="key" class="quant-field">
+                <span>{{ label }}</span><el-input v-model.trim="costs[key]" size="large" inputmode="decimal" :disabled="busy" :aria-label="label" />
+              </label>
+            </div>
+            <el-button class="quant-reset-cost" :disabled="busy" @click="Object.assign(costs, DEFAULT_COSTS)">恢复默认</el-button>
+          </details>
         </fieldset>
       </template>
 
@@ -221,7 +233,12 @@ async function submit() {
       </div>
     </fieldset>
     <p v-if="error || serverError" ref="errorText" role="alert" tabindex="-1" class="quant-form-error">{{ error || serverError }}</p>
-    <el-button type="primary" native-type="submit" :loading="busy" :disabled="busy">{{ kind === "RESEARCH" ? "提交研究" : "提交申请" }}</el-button>
+    <div class="quant-form-actions">
+      <el-button v-if="kind === 'BACKTEST'" :disabled="busy" @click="emit('cancel')">取消</el-button>
+      <el-button type="primary" native-type="submit" :loading="busy" :disabled="busy">
+        {{ kind === "RESEARCH" ? "提交研究" : kind === "BACKTEST" ? "开始回测" : "提交申请" }}
+      </el-button>
+    </div>
   </form>
 </template>
 
@@ -231,6 +248,10 @@ async function submit() {
 .quant-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
 .quant-form-group { min-width: 0; margin: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 12px; }
 .quant-form-group legend { padding: 0 6px; color: var(--color-text); font-size: 13px; font-weight: 650; }
+.quant-cost-details summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 650; font-size: 13px; }
+.quant-reset-cost { margin-block: 10px 0; }
+.quant-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.quant-form-actions .el-button { margin: 0; min-height: 44px; }
 .quant-field { display: grid; align-content: start; gap: 5px; min-width: 0; width: 100%; font-size: 13px; }
 .quant-field > span, .quant-field > label { font-weight: 600; }
 .quant-field > .el-select, .quant-field > .el-input, .quant-field > :deep(.el-date-editor) { min-width: 0; width: 100%; }

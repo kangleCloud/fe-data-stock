@@ -80,6 +80,8 @@ export interface QuantJob {
 
 export type QuantTailMarketStatus = "READY" | "WEAK" | "UNVERIFIED";
 export type QuantTailDecision = "SELECTED" | "WATCH" | "EXCLUDED" | "UNVERIFIED";
+export type QuantTailCandidateGroup = "RANKED" | "WATCH" | "UNVERIFIED" | "EXCLUDED";
+export type QuantTailSignalStatus = "LATE_SIGNAL" | "ON_TIME" | "UNKNOWN";
 export type QuantTailPattern = "BREAKOUT_PULLBACK" | "ABOVE_VWAP_RISE" | "VWAP_SUPPORT" | "BREAK_OPEN" | "FAILED_REBOUND" | "SIDEWAYS";
 export type QuantTailComparisonGroup = "SHORT" | "SECTOR" | "TAIL";
 export type QuantTailComparisonStatus = "PENDING" | "READY" | "LIMITED" | "LATE_SIGNAL" | "UNAVAILABLE";
@@ -108,6 +110,16 @@ export interface QuantTailCandidateMinuteCoverage extends QuantRecord {
   continuousEndAt?: string;
   continuousMissingTimes?: string[];
   continuousGapAccepted?: boolean;
+}
+
+export interface QuantTailSummary extends QuantRecord {
+  candidateCount: number;
+  sectorQualifiedCount: number;
+  industryCount: number;
+  fallingIndustryCount: number;
+  ordinaryWatchCount: number;
+  emptyReason: string | null;
+  signalStatus: QuantTailSignalStatus;
 }
 
 export interface QuantTailResearchResult extends QuantRecord {
@@ -139,6 +151,7 @@ export interface QuantTailResearchResult extends QuantRecord {
   recomputedFromJobId?: string;
   repairedFromJobId?: string;
   repairable?: boolean;
+  tailSummary?: QuantTailSummary;
 }
 
 export interface QuantTailResearchJob extends QuantJob {
@@ -161,7 +174,11 @@ export interface QuantTailCandidate extends QuantRecord {
   peerUpRatio?: number | null;
   peerUnknownCount?: number | null;
   industryExcessReturn?: number | null;
+  stockIndustryReturn5d?: number | null;
+  stockIndustryReturn20d?: number | null;
+  industryBenchmarkReturn20d?: number | null;
   industryTailReturn?: number | null;
+  vwap?: number | null;
   supportPrice?: number | null;
   observationMetrics?: Partial<Record<QuantTailObservation, number | null>> | null;
   referenceHits?: QuantTailObservation[];
@@ -209,6 +226,7 @@ export interface QuantJobQuery extends PageQuery {
   status?: QuantJobStatus;
   sourceJobId?: string;
   researchDate?: string;
+  view?: "COMPACT";
 }
 
 export interface QuantRowsQuery extends PageQuery {
@@ -216,6 +234,7 @@ export interface QuantRowsQuery extends PageQuery {
   strategy?: QuantStrategy;
   symbol?: string;
   keyword?: string;
+  candidateGroup?: QuantTailCandidateGroup;
 }
 
 export type QuantFundamentalMetricKey = "revenue" | "revenue_yoy" | "net_profit" | "net_profit_yoy" | "roe" | "operating_cash_flow_per_share";

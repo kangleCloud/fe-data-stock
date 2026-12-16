@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 
 import { createQuantJob, getQuantCoverageAudit } from "@/api/quant";
 import type { QuantAuditRow, QuantAuditScopeStatus, QuantAuditStatus, QuantCoverageAuditPage, QuantCoverageAuditQuery, QuantDailyAsset } from "@/types/quant";
@@ -37,8 +37,12 @@ const acceptedCount = ref(0);
 const retryIds = new Map<string, string>();
 const canQuery = computed(() => Boolean(filters.tradeDate));
 let version = 0;
+let settingDefaultDate = false;
+
+defineExpose({ reload: () => { void load(page.value); } });
 
 watch(filters, () => {
+  if (settingDefaultDate) return;
   ++version;
   busy.value = false;
   result.value = undefined;
@@ -47,23 +51,37 @@ watch(filters, () => {
   selection.clear();
   acceptedCount.value = 0;
   submissionError.value = "";
-});
+}, { flush: "sync" });
 watch(() => props.canRun, (allowed) => {
   if (!allowed) selection.clear();
 });
 onUnmounted(() => { ++version; });
+onMounted(() => void load(1, true));
 
-async function load(next = 1): Promise<void> {
+async function load(next = 1, findLatestTradingDay = false): Promise<void> {
   if (!canQuery.value) return;
   const requestVersion = ++version;
   busy.value = true;
   error.value = "";
   try {
-    const response = await getQuantCoverageAudit({
-      tradeDate: filters.tradeDate, assetType: "STOCK", group: "MAIN", status: filters.status || undefined,
+    const read = (tradeDate: string) => getQuantCoverageAudit({
+      tradeDate, assetType: "STOCK", group: "MAIN", status: filters.status || undefined,
       pageNum: next, pageSize: PAGE_SIZE,
     });
+    let tradeDate = filters.tradeDate;
+    let response = await read(tradeDate);
+    while (requestVersion === version && findLatestTradingDay && response.scopeStatus === "NON_TRADING_DAY") {
+      const previous = new Date(`${tradeDate}T00:00:00Z`);
+      previous.setUTCDate(previous.getUTCDate() - 1);
+      tradeDate = previous.toISOString().slice(0, 10);
+      response = await read(tradeDate);
+    }
     if (requestVersion !== version) return;
+    if (tradeDate !== filters.tradeDate) {
+      settingDefaultDate = true;
+      filters.tradeDate = tradeDate;
+      settingDefaultDate = false;
+    }
     result.value = response;
     page.value = next;
     for (const row of response.list) {

@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import AdminTableScroll from "@/components/admin/AdminTableScroll.vue";
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 
 import { createQuantJob, getQuantJob, getQuantJobs, getQuantRows } from "@/api/quant";
-import type { QuantJobQuery, QuantTailCandidate, QuantTailComparison, QuantTailObservation, QuantTailResearchJob } from "@/types/quant";
+import type { QuantJobQuery, QuantTailCandidate, QuantTailCandidateGroup, QuantTailComparison, QuantTailResearchJob, QuantTailResearchResult } from "@/types/quant";
 import {
   formatQuantSecurityName, formatQuantTime, isQuantWeakMarketObservation, QUANT_STATUSES, QUANT_TAIL_COMPARISON_GROUP_LABELS,
   QUANT_TAIL_COMPARISON_STATUS_LABELS, QUANT_TAIL_DECISION_LABELS, QUANT_TAIL_MARKET_LABELS, QUANT_TAIL_PATTERN_LABELS,
   QUANT_TAIL_PHASE_LABELS, QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE, QUANT_TAIL_WEAK_MARKET_LABEL, QUANT_TAIL_WEAK_MARKET_LIST, quantRequestId,
 } from "@/utils/quant";
 
-const props = defineProps<{ sourceJobId?: string; researchDate?: string; revision: number; canRun?: boolean }>();
-const emit = defineEmits<{ availability: [linked: boolean] }>();
+const props = defineProps<{ sourceJobId?: string; researchDate?: string; revision: number; canRun?: boolean; toolbarTarget?: string }>();
+const emit = defineEmits<{
+  availability: [linked: boolean];
+  selection: [job: QuantTailResearchJob];
+  inspect: [row: QuantTailCandidate, sourceJobId: string | undefined, event: MouseEvent];
+  records: [];
+}>();
 
 const PAGE_SIZE = 20;
 const ARCHIVE_PAGE_SIZE = 10;
@@ -19,11 +24,12 @@ const integer = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 4 });
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
 const signedPercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero" });
-const beijingMinute = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const referenceLabels: Record<QuantTailObservation, string> = {
-  dailyReturn: "日涨幅", volumeRatio: "量比", turnoverRate: "换手率", floatMarketCap: "流通市值",
-};
+const versionTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium" });
 const qualityLabels: Record<string, string> = { AVAILABLE: "可用", LIMITED: "部分覆盖", UNAVAILABLE: "不可用" };
+const categories: { key: QuantTailCandidateGroup | ""; label: string }[] = [
+  { key: "RANKED", label: "已上榜" }, { key: "WATCH", label: "普通观察" },
+  { key: "UNVERIFIED", label: "待核验" }, { key: "EXCLUDED", label: "已排除" }, { key: "", label: "全部候选" },
+];
 type RecomputeMode = "repair" | "upgrade";
 
 const job = shallowRef<QuantTailResearchJob>();
@@ -35,6 +41,19 @@ const page = ref(1);
 const total = ref<number>();
 const rowsBusy = ref(false);
 const rowsError = ref("");
+const category = ref<QuantTailCandidateGroup | "">("RANKED");
+const keywordInput = ref("");
+const keyword = ref("");
+const detailBusy = ref(false);
+const detailError = ref("");
+const versions = shallowRef<QuantTailResearchJob[]>([]);
+const versionsBusy = ref(false);
+const versionsError = ref("");
+const selectedVersionId = ref("");
+const latestVersion = shallowRef<QuantTailResearchJob>();
+const processDetails = ref<HTMLDetailsElement>();
+const candidateResults = ref<HTMLElement>();
+const comparisonOpen = ref(false);
 const comparisons = shallowRef<QuantTailComparison[]>([]);
 const comparisonBusy = ref(false);
 const comparisonError = ref("");
@@ -55,6 +74,27 @@ let archiveLookupJobId: string | undefined;
 let recomputeRequest: { originalId: string; mode: RecomputeMode; requestId: string } | undefined;
 
 const result = computed(() => job.value?.result);
+const summary = computed(() => result.value?.tailSummary);
+const ordinaryWatchCount = computed(() => summary.value?.ordinaryWatchCount
+  ?? (typeof result.value?.watchCount === "number" ? result.value.watchCount - (result.value.weakMarketWatchCount ?? 0) : undefined));
+const candidateCount = computed(() => {
+  if (summary.value) return summary.value.candidateCount;
+  const counts = [result.value?.selectedCount, result.value?.watchCount, result.value?.excludedCount, result.value?.unverifiedCount];
+  return counts.every((count) => typeof count === "number") ? counts.reduce((sum, count) => sum + count, 0) : undefined;
+});
+const lateSignal = computed(() => summary.value?.signalStatus === "LATE_SIGNAL"
+  || comparisons.value.some(({ status }) => status === "LATE_SIGNAL"));
+const zeroRanked = computed(() => job.value?.status === "SUCCEEDED" && job.value.quality !== "UNAVAILABLE"
+  && (weakMarketObservation.value ? result.value?.weakMarketWatchCount === 0 : result.value?.selectedCount === 0)
+  && (Boolean(summary.value) || result.value?.marketStatus !== "WEAK" || weakMarketObservation.value));
+const rankedLabel = computed(() => weakMarketObservation.value ? "弱市观察" : "正式入选");
+const previousVersionId = computed(() => result.value?.repairedFromJobId || result.value?.recomputedFromJobId
+  || (typeof result.value?.replayedFromJobId === "string" ? result.value.replayedFromJobId : undefined));
+const versionOptions = computed(() => {
+  const shown = job.value;
+  const list = shown && !versions.value.some(({ jobId }) => jobId === shown.jobId) ? [shown, ...versions.value] : versions.value;
+  return list.filter(({ jobId }) => jobId !== latestVersion.value?.jobId);
+});
 const inFlight = computed(() => active(job.value));
 const recomputeInFlight = computed(() => active(recomputeJob.value));
 const recomputeMode = computed<RecomputeMode | undefined>(() => {
@@ -144,25 +184,6 @@ function number(value: number | null | undefined, formatter = integer): string {
   return typeof value === "number" && Number.isFinite(value) ? formatter.format(value) : "—";
 }
 
-function formatMinuteTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : beijingMinute.format(date);
-}
-
-function peerLabel(row: QuantTailCandidate): string {
-  if (row.peerUpCount == null || row.peerCount == null) return "—";
-  const counts = `${number(row.peerUpCount)} / ${number(row.peerCount)}`;
-  return row.peerUpRatio == null ? counts : `${counts} · ${number(row.peerUpRatio, percent)}`;
-}
-
-function observationLabel(key: QuantTailObservation, value?: number | null): string {
-  const label = referenceLabels[key];
-  if (value == null || !Number.isFinite(value)) return label;
-  if (key === "floatMarketCap") return `${label} ${number(value / 100_000_000, decimal)} 亿元`;
-  if (key === "volumeRatio") return `${label} ${number(value, decimal)} 倍`;
-  return `${label} ${number(value, percent)}`;
-}
-
 function message(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
 }
@@ -187,12 +208,16 @@ function resetResult(): void {
   comparisons.value = [];
   comparisonBusy.value = false;
   comparisonError.value = "";
+  comparisonOpen.value = false;
 }
 
 function showJob(child?: QuantTailResearchJob): void {
   const previous = job.value;
+  if (child?.jobId && child.jobId === previous?.jobId && previous.status === "SUCCEEDED" && child.status === "SUCCEEDED") return;
   if (previous?.jobId !== child?.jobId) {
     resetResult();
+    detailBusy.value = false;
+    detailError.value = "";
     const original = child?.result?.repairedFromJobId;
     repairSource.value = original && original === previous?.jobId ? previous : undefined;
     repairSourceBusy.value = false;
@@ -200,10 +225,35 @@ function showJob(child?: QuantTailResearchJob): void {
   }
   job.value = child;
   emit("availability", Boolean(child));
+  if (child?.status === "SUCCEEDED") {
+    if (!selectedVersionId.value) latestVersion.value = child;
+    emit("selection", child);
+  }
   if (child?.status === "SUCCEEDED" && (previous?.jobId !== child.jobId || previous.status !== child.status)) {
+    if (!child.result?.tailSummary) void loadDetail();
     void loadRows();
-    void loadComparison();
     void loadRepairSource();
+  }
+}
+
+async function loadDetail(): Promise<void> {
+  const signal = batch?.signal;
+  const id = job.value?.jobId;
+  if (!signal || signal.aborted || !id || detailBusy.value) return;
+  const current = () => !signal.aborted && job.value?.jobId === id;
+  detailBusy.value = true;
+  detailError.value = "";
+  try {
+    const detail = await getQuantJob<QuantTailResearchJob>(id, signal);
+    if (current() && detail.kind === "TAIL_RESEARCH") {
+      job.value = detail;
+      if (!selectedVersionId.value) latestVersion.value = detail;
+      emit("selection", detail);
+    }
+  } catch (cause) {
+    if (current()) detailError.value = message(cause, "榜单摘要暂不可读取");
+  } finally {
+    if (current()) detailBusy.value = false;
   }
 }
 
@@ -224,12 +274,13 @@ async function loadRepairSource(): Promise<void> {
   }
 }
 
-async function findLatestArchive(signal: AbortSignal): Promise<QuantTailResearchJob | undefined> {
+async function findLatestArchive(signal: AbortSignal, scope: Pick<QuantJobQuery, "sourceJobId" | "researchDate"> = {}): Promise<QuantTailResearchJob | undefined> {
   for (let pageNum = 1; !signal.aborted; pageNum++) {
     const { list, total } = await getQuantJobs<QuantTailResearchJob>({
-      kind: "TAIL_RESEARCH", status: "SUCCEEDED", pageNum, pageSize: ARCHIVE_PAGE_SIZE,
+      ...scope, kind: "TAIL_RESEARCH", view: "COMPACT", status: "SUCCEEDED", pageNum, pageSize: ARCHIVE_PAGE_SIZE,
     }, signal);
-    const archived = list.find(usableArchive);
+    const archived = list.find((item) => usableArchive(item)
+      && (!scope.researchDate || (item.result?.asOf || item.researchDate) === scope.researchDate));
     if (archived || !list.length || pageNum * ARCHIVE_PAGE_SIZE >= total) return archived;
   }
 }
@@ -241,21 +292,23 @@ async function loadJob(background = false): Promise<void> {
   jobBusy.value = true;
   jobError.value = "";
   try {
-    const query: QuantJobQuery = { kind: "TAIL_RESEARCH", pageNum: 1, pageSize: 1 };
+    const query: QuantJobQuery = { kind: "TAIL_RESEARCH", view: "COMPACT", pageNum: 1, pageSize: 1 };
     if (props.sourceJobId) query.sourceJobId = props.sourceJobId;
     else if (props.researchDate) query.researchDate = props.researchDate;
     const latest = await getQuantJobs<QuantTailResearchJob>(query, signal);
     if (signal.aborted || version !== jobVersion) return;
     const child = latest.list.find((item) => item.kind === "TAIL_RESEARCH");
+    if (selectedVersionId.value) {
+      latestUnshownJob.value = active(child) ? child : undefined;
+      return;
+    }
     const unscoped = !query.sourceJobId && !query.researchDate;
     const archiveDate = query.researchDate || child?.result?.asOf || child?.researchDate;
     if (child && child.status !== "SUCCEEDED" && job.value?.jobId !== child.jobId
       && (!child.result?.phase || child.result.repairedFromJobId) && (query.sourceJobId || archiveDate)) {
       const sameScope = query.sourceJobId || shownResearchDate.value === archiveDate;
-      const archiveQuery = query.sourceJobId ? query : { ...query, researchDate: archiveDate ?? undefined };
-      const archived = sameScope && job.value?.status === "SUCCEEDED" ? job.value
-        : (await getQuantJobs<QuantTailResearchJob>({ ...archiveQuery, status: "SUCCEEDED" }, signal)).list.find(
-          (item) => item.kind === "TAIL_RESEARCH" && item.status === "SUCCEEDED");
+      const archived = sameScope && usableArchive(job.value) ? job.value
+        : await findLatestArchive(signal, { sourceJobId: query.sourceJobId, researchDate: query.sourceJobId ? undefined : archiveDate ?? undefined });
       if (signal.aborted || version !== jobVersion) return;
       if (archived && archived.jobId !== child.jobId) {
         latestUnshownJob.value = undefined;
@@ -276,6 +329,17 @@ async function loadJob(background = false): Promise<void> {
       showJob(archived ?? child);
       return;
     }
+    if (!unscoped && child && !usableArchive(child)) {
+      const archived = usableArchive(job.value) ? job.value : await findLatestArchive(signal, {
+        sourceJobId: query.sourceJobId, researchDate: query.researchDate,
+      });
+      if (signal.aborted || version !== jobVersion) return;
+      if (archived) {
+        latestUnshownJob.value = child;
+        showJob(archived);
+        return;
+      }
+    }
     archiveLookupJobId = undefined;
     latestUnshownJob.value = undefined;
     showJob(child);
@@ -289,6 +353,8 @@ async function loadJob(background = false): Promise<void> {
 function acceptRecompute(child: QuantTailResearchJob): void {
   if (child.status === "SUCCEEDED") {
     recomputeJob.value = undefined;
+    selectedVersionId.value = "";
+    versions.value = [];
     showJob(child);
   } else {
     recomputeJob.value = child;
@@ -351,6 +417,8 @@ async function loadRows(): Promise<void> {
   try {
     const pageResult = await getQuantRows<QuantTailCandidate>(currentJob.jobId, {
       section: "candidates", pageNum: page.value, pageSize: PAGE_SIZE,
+      ...(category.value ? { candidateGroup: category.value } : {}),
+      ...(keyword.value ? { keyword: keyword.value } : {}),
     }, signal);
     if (signal.aborted || version !== rowsVersion) return;
     rows.value = pageResult.list;
@@ -385,6 +453,107 @@ function changePage(value: number): void {
   void loadRows();
 }
 
+function filterRows(next = category.value): void {
+  category.value = next;
+  page.value = 1;
+  total.value = undefined;
+  void loadRows();
+}
+
+function searchRows(): void {
+  keyword.value = keywordInput.value.trim();
+  filterRows();
+}
+
+async function openCandidateGroup(group: QuantTailCandidateGroup): Promise<void> {
+  filterRows(group);
+  await nextTick();
+  candidateResults.value?.focus({ preventScroll: true });
+  candidateResults.value?.scrollIntoView({ block: "nearest" });
+}
+
+function versionLabel(item: QuantTailResearchJob): string {
+  const version = item.result?.strategyVersion?.match(/\d+$/)?.[0];
+  const variant = item.result?.repairedFromJobId ? "补证版" : item.result?.recomputedFromJobId ? "规则重算版"
+    : item.result?.replayedFromJobId ? "重放版" : "原始版";
+  const released = new Date(item.result?.signalAt ?? "");
+  const time = Number.isNaN(released.getTime()) ? item.result?.signalAt : versionTime.format(released);
+  return [version ? `V${version} ${variant}` : variant, time].filter(Boolean).join(" · ");
+}
+
+async function loadVersions(): Promise<void> {
+  const signal = batch?.signal;
+  const date = shownResearchDate.value;
+  if (!signal || signal.aborted || !date || versionsBusy.value) return;
+  versionsBusy.value = true;
+  versionsError.value = "";
+  const sourceJobId = result.value?.sourceJobId ?? props.sourceJobId;
+  try {
+    const entries: QuantTailResearchJob[] = [];
+    for (let pageNum = 1; !signal.aborted; pageNum++) {
+      const page = await getQuantJobs<QuantTailResearchJob>({
+        kind: "TAIL_RESEARCH", status: "SUCCEEDED", researchDate: date, sourceJobId,
+        pageNum, pageSize: ARCHIVE_PAGE_SIZE,
+      }, signal);
+      entries.push(...page.list);
+      if (!page.list.length || pageNum * ARCHIVE_PAGE_SIZE >= page.total) break;
+    }
+    if (!signal.aborted) versions.value = entries;
+  } catch (cause) {
+    if (!signal.aborted) versionsError.value = message(cause, "历史版本读取失败");
+  } finally {
+    if (!signal.aborted) versionsBusy.value = false;
+  }
+}
+
+function selectVersion(id: string): void {
+  if (id === job.value?.jobId) return;
+  if (!id) {
+    selectedVersionId.value = "";
+    void loadJob();
+    return;
+  }
+  const version = versions.value.find((item) => item.jobId === id);
+  if (version) {
+    selectedVersionId.value = id;
+    showJob(version);
+  }
+}
+
+async function openOriginal(): Promise<void> {
+  const signal = batch?.signal;
+  const start = job.value?.jobId;
+  let id = previousVersionId.value;
+  if (!signal || signal.aborted || !id || versionsBusy.value) return;
+  versionsBusy.value = true;
+  versionsError.value = "";
+  try {
+    const visited = new Set([start]);
+    let original: QuantTailResearchJob | undefined;
+    while (id && !visited.has(id)) {
+      visited.add(id);
+      original = await getQuantJob<QuantTailResearchJob>(id, signal);
+      if (signal.aborted || job.value?.jobId !== start || original.kind !== "TAIL_RESEARCH") return;
+      const archive: QuantTailResearchResult | null | undefined = original.result;
+      id = archive?.repairedFromJobId || archive?.recomputedFromJobId || (typeof archive?.replayedFromJobId === "string" ? archive.replayedFromJobId : undefined);
+    }
+    if (original) {
+      selectedVersionId.value = original.jobId;
+      showJob(original);
+    }
+  } catch (cause) {
+    if (!signal.aborted) versionsError.value = message(cause, "原始发布榜单暂不可读取");
+  } finally {
+    if (!signal.aborted) versionsBusy.value = false;
+  }
+}
+
+function showProcess(): void {
+  if (!processDetails.value) return;
+  processDetails.value.open = true;
+  processDetails.value.querySelector("summary")?.focus();
+}
+
 watch([() => props.sourceJobId, () => props.researchDate], (_, __, onCleanup) => {
   const controller = new AbortController();
   batch = controller;
@@ -402,8 +571,17 @@ watch([() => props.sourceJobId, () => props.researchDate], (_, __, onCleanup) =>
   repairSource.value = undefined;
   repairSourceBusy.value = false;
   repairSourceError.value = "";
+  detailBusy.value = false;
+  detailError.value = "";
+  selectedVersionId.value = "";
+  latestVersion.value = undefined;
+  versions.value = [];
+  versionsBusy.value = false;
+  versionsError.value = "";
+  category.value = "RANKED";
+  keywordInput.value = "";
+  keyword.value = "";
   resetResult();
-  emit("availability", false);
   void loadJob();
 }, { immediate: true });
 
@@ -411,8 +589,9 @@ watch(() => props.revision, () => {
   if (recomputeInFlight.value) void pollRecompute();
   else if (!recomputeSubmitting.value) void loadJob();
   if (job.value?.status === "SUCCEEDED") {
+    void loadDetail();
     void loadRows();
-    void loadComparison();
+    if (comparisonOpen.value) void loadComparison();
   }
 });
 
@@ -428,34 +607,70 @@ onUnmounted(() => clearInterval(timer));
 
 <template>
   <section class="tail-research" aria-label="尾盘联合排名" :aria-busy="jobBusy && !job">
+    <Teleport defer :to="toolbarTarget || 'body'" :disabled="!toolbarTarget">
+      <div class="tail-toolbar" v-if="job?.status === 'SUCCEEDED'">
+        <label class="tail-field" for="quant-tail-version">
+          <span>榜单版本</span>
+          <select id="quant-tail-version" :value="selectedVersionId" @focus="loadVersions" @change="selectVersion(($event.target as HTMLSelectElement).value)">
+            <option value="">{{ latestVersion ? versionLabel(latestVersion) : "最新可用版" }}</option>
+            <option v-for="item in versionOptions" :key="item.jobId" :value="item.jobId">
+              {{ versionLabel(item) }}
+            </option>
+          </select>
+        </label>
+        <form class="tail-search tail-field" role="search" aria-label="联合候选证券搜索" @submit.prevent="searchRows">
+          <label for="quant-tail-keyword">证券代码或简称</label>
+          <div>
+            <el-input id="quant-tail-keyword" v-model="keywordInput" size="large" :maxlength="100" enterkeyhint="search" />
+            <el-button native-type="submit" size="large">搜索</el-button>
+            <el-button v-if="keyword || keywordInput" size="large" @click="keywordInput = ''; searchRows()">清空</el-button>
+          </div>
+        </form>
+      </div>
+    </Teleport>
     <section class="page-panel tail-card" aria-labelledby="tail-ranking-title">
       <header class="tail-heading">
         <h2 id="tail-ranking-title">{{ weakMarketObservation ? QUANT_TAIL_WEAK_MARKET_LIST : "尾盘联合排名" }}</h2>
         <span v-if="shownResearchDate">交易日 <time :datetime="shownResearchDate">{{ shownResearchDate }}</time></span>
         <span v-if="result?.signalAt">发布时间 <time :datetime="result.signalAt">{{ formatQuantTime(result.signalAt) }}</time></span>
-        <span v-if="result?.recomputedFromJobId">按新版规则重算</span>
-        <span v-if="result?.repairedFromJobId">补证重算结果</span>
-        <el-button v-if="recomputeMode" type="primary" plain class="tail-action tail-recompute" :loading="recomputeSubmitting" :disabled="recomputeInFlight" @click="recompute">{{ recomputeMode === "repair" ? "补证重算" : "按新版规则重算" }}</el-button>
+        <el-dropdown v-if="job?.status === 'SUCCEEDED'" trigger="click" class="tail-menu">
+          <el-button class="tail-action" :loading="recomputeSubmitting">榜单操作</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-if="recomputeMode" :disabled="recomputeInFlight" @click="recompute">
+                {{ recomputeMode === "repair" ? "补证重算" : "按新版规则重算" }}
+              </el-dropdown-item>
+              <el-dropdown-item @click="emit('records')">历史版本与任务</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </header>
-      <p v-if="result?.scheduledPublishAt || result?.evidenceCutoff || result?.repairEvidenceCutoff" class="tail-schedule">
-        <span v-if="result?.scheduledPublishAt">计划发布 <time :datetime="result.scheduledPublishAt">{{ formatQuantTime(result.scheduledPublishAt) }}</time></span>
-        <span v-if="result?.evidenceCutoff">证据截止 <time :datetime="result.evidenceCutoff">{{ formatQuantTime(result.evidenceCutoff) }}</time></span>
-        <span v-if="result?.repairEvidenceCutoff">补证截止 <time :datetime="result.repairEvidenceCutoff">{{ formatQuantTime(result.repairEvidenceCutoff) }}</time></span>
-      </p>
       <p v-if="latestUnshownJob" role="status" class="tail-schedule">
-        <span><time v-if="latestUnshownDate" :datetime="latestUnshownDate">{{ latestUnshownDate }}</time> 联合研究 · {{ latestUnshownStatus }}</span>
+        <span>
+          <time v-if="latestUnshownDate" :datetime="latestUnshownDate">{{ latestUnshownDate }}</time>
+          联合研究 · {{ latestUnshownStatus }}
+        </span>
         <span v-if="active(latestUnshownJob) && latestUnshownJob.result?.scheduledPublishAt">
           计划发布 <time :datetime="latestUnshownJob.result.scheduledPublishAt">{{ formatQuantTime(latestUnshownJob.result.scheduledPublishAt) }}</time>
+        </span>
+        <span v-if="job && shownResearchDate && latestUnshownDate !== shownResearchDate">当前显示 {{ shownResearchDate }} 榜单</span>
+        <span v-if="latestUnshownJob.result?.progress?.industryTotal != null">
+          行业证据 {{ number(latestUnshownJob.result.progress.industryReady) }} / {{ number(latestUnshownJob.result.progress.industryTotal) }}
+        </span>
+        <span v-if="latestUnshownJob.result?.progress?.stockTotal != null">
+          个股分钟 {{ number(latestUnshownJob.result.progress.stockReady) }} / {{ number(latestUnshownJob.result.progress.stockTotal) }}
         </span>
       </p>
       <p v-if="jobError" role="alert" class="tail-warning">{{ jobError }} <el-button link type="primary" class="tail-action" @click="loadJob()">重试</el-button></p>
       <p v-if="recomputeInFlight && recomputeJob" role="status">联合研究重算{{ QUANT_STATUSES[recomputeJob.status] }}</p>
       <p v-if="recomputeError || recomputeJob?.status === 'FAILED'" role="alert" class="tail-warning">{{ recomputeError || recomputeJob?.error || "联合研究重算失败" }}</p>
+      <p v-if="versionsError" role="alert" class="tail-warning">{{ versionsError }} <el-button link type="primary" class="tail-action" @click="loadVersions">重试</el-button></p>
       <p v-if="!job && jobBusy" role="status">正在读取联合研究任务…</p>
       <p v-else-if="!job && !jobError" role="status">{{ emptyMessage }}</p>
       <template v-else-if="inFlight && job">
         <div class="tail-progress" role="status">
           <strong>联合研究{{ QUANT_STATUSES[job.status] }}</strong><span v-if="phaseLabel">{{ phaseLabel }}</span>
+          <span v-if="result?.scheduledPublishAt">计划发布 <time :datetime="result.scheduledPublishAt">{{ formatQuantTime(result.scheduledPublishAt) }}</time></span>
           <span v-if="progress?.industryReady != null || progress?.industryTotal != null">行业证据 {{ number(progress?.industryReady) }} / {{ number(progress?.industryTotal) }}</span>
           <span v-if="progress?.stockReady != null || progress?.stockTotal != null">个股分钟 {{ number(progress?.stockReady) }} / {{ number(progress?.stockTotal) }}</span>
         </div>
@@ -463,98 +678,81 @@ onUnmounted(() => clearInterval(timer));
       </template>
       <p v-else-if="job?.status === 'FAILED'" role="alert" class="tail-warning">{{ job.error || "联合研究执行失败" }}</p>
       <template v-else-if="job?.status === 'SUCCEEDED'">
-        <p v-if="weakMarketObservation" role="status" class="tail-warning tail-market-warning">
-          <strong>{{ QUANT_TAIL_WEAK_MARKET_LABEL }}</strong>
-          <span v-if="result?.marketReason">{{ result.marketReason }}</span>
-        </p>
-        <dl v-if="job.quality !== 'UNAVAILABLE' || result?.benchmarkReturn != null" class="tail-summary" aria-label="市场及联合入选概况">
-          <div><dt>市场判断</dt><dd>{{ marketLabel }}</dd></div>
-          <div><dt>沪深 300 涨跌幅</dt><dd>{{ number(result?.benchmarkReturn, signedPercent) }}</dd></div>
-          <div v-if="result?.shanghaiReturn != null"><dt>上证指数涨跌幅</dt><dd>{{ number(result.shanghaiReturn, signedPercent) }}</dd></div>
-          <div><dt>主板上涨 / 下跌</dt><dd>{{ number(result?.upCount) }} / {{ number(result?.downCount) }}</dd></div>
-          <div><dt>主板待核验</dt><dd>{{ number(result?.unknownCount) }}</dd></div>
-          <div v-if="weakMarketObservation && total != null"><dt>原短期候选</dt><dd>{{ number(total) }}</dd></div>
-          <div><dt>{{ weakMarketObservation ? "正式入选" : "联合入选" }}</dt><dd>{{ number(result?.selectedCount) }}</dd></div>
-          <div v-if="weakMarketObservation"><dt>{{ QUANT_TAIL_WEAK_MARKET_LIST }}</dt><dd>{{ number(result?.weakMarketWatchCount) }}</dd></div>
-          <div v-if="weakMarketObservation && result?.watchCount != null"><dt>观察合计</dt><dd>{{ number(result.watchCount) }}</dd></div>
-          <div v-if="weakMarketObservation && result?.excludedCount != null"><dt>联合排除</dt><dd>{{ number(result.excludedCount) }}</dd></div>
-          <div v-if="result?.unverifiedCount != null"><dt>联合待核验</dt><dd>{{ number(result.unverifiedCount) }}</dd></div>
-        </dl>
-        <ul v-if="publishedReasons.length || minuteGapNote || showCoverageFallback || job.quality === 'UNAVAILABLE'" class="tail-warning" aria-label="联合研究数据说明">
-          <li v-if="showCoverageFallback">数据覆盖受限。</li>
-          <li v-if="job.quality === 'UNAVAILABLE'">联合研究数据不可用。</li>
-          <li v-if="minuteGapNote">{{ minuteGapNote }}</li>
-          <li v-for="reason in publishedReasons" :key="reason">{{ reason }}</li>
-        </ul>
-        <p v-if="minuteVerificationNote" class="tail-context">{{ minuteVerificationNote }}</p>
-        <details
-          v-if="minuteCoverage?.reconciledCount || result?.repairedFromJobId" :key="job.jobId" class="tail-repair-summary"
-          :aria-label="result?.repairedFromJobId ? '补证重算前后对照' : '补证说明'" :aria-busy="repairSourceBusy"
-        >
-          <summary>
-            <strong>{{ repairSummary || "补证结果" }}</strong>
-            <span v-if="repairSourceError"> · 补证前结果读取失败</span>
-          </summary>
-          <div class="tail-repair-detail">
-            <p v-if="minuteCoverage?.reconciledCount">通过新浪 5/15 分钟量额对账，恢复尾盘判定。</p>
-            <p v-if="result?.repairedFromJobId && repairCoverageNote">数据覆盖 {{ repairCoverageNote }}</p>
-            <p v-if="repairSourceBusy" role="status">正在读取补证前结果…</p>
-            <p v-if="repairSourceError" role="alert">{{ repairSourceError }} <el-button link type="primary" class="tail-action" @click="loadRepairSource">重试</el-button></p>
-            <div v-if="repairSource?.result?.reasons?.length">
-              <p>补证前的数据说明</p>
-              <ul><li v-for="reason in repairSource.result.reasons" :key="reason">{{ reason }}</li></ul>
-            </div>
+        <div v-if="lateSignal || weakMarketObservation || previousVersionId" class="tail-risk" role="status">
+          <div>
+            <strong v-if="lateSignal">信号晚到 · 仅供复盘</strong>
+            <span v-if="weakMarketObservation">{{ lateSignal ? "市场偏弱" : QUANT_TAIL_WEAK_MARKET_LABEL }}</span>
           </div>
-        </details>
-        <div :aria-busy="rowsBusy">
-          <p
-            v-if="weakMarketObservation && result?.weakMarketWatchCount === 0 && job.quality !== 'UNAVAILABLE'
-              && !publishedReasons.length && !result.unverifiedCount"
-            role="status"
-          >
-            本批次暂无弱市观察标的。
-          </p>
+          <el-button v-if="previousVersionId" link type="primary" class="tail-action" :loading="versionsBusy" @click="openOriginal">查看原始发布榜单</el-button>
+        </div>
+        <dl v-if="job.quality !== 'UNAVAILABLE' || result?.benchmarkReturn != null" class="tail-summary" aria-label="市场及联合入选概况">
+          <div>
+            <dt>沪深 300</dt>
+            <dd :class="{ 'tail-up': (result?.benchmarkReturn ?? 0) > 0, 'tail-down': (result?.benchmarkReturn ?? 0) < 0 }">{{ number(result?.benchmarkReturn, signedPercent) }}</dd>
+          </div>
+          <div>
+            <dt>主板涨 / 跌</dt>
+            <dd><span class="tail-up">{{ number(result?.upCount) }}</span> / <span class="tail-down">{{ number(result?.downCount) }}</span></dd>
+          </div>
+          <div><dt>{{ rankedLabel }}</dt><dd>{{ number(weakMarketObservation ? result?.weakMarketWatchCount : result?.selectedCount) }}</dd></div>
+          <div><dt>待核验</dt><dd>{{ number(result?.unverifiedCount) }}</dd></div>
+        </dl>
+        <p v-if="detailError" class="tail-warning" role="alert">{{ detailError }} <el-button link type="primary" class="tail-action" @click="loadDetail">重试</el-button></p>
+        <div v-if="job.quality === 'UNAVAILABLE'" class="tail-zero" role="status">
+          <strong>联合研究数据不可用</strong>
+          <p v-if="publishedReasons.length">{{ publishedReasons.join("；") }}</p>
+          <el-button link type="primary" class="tail-action" @click="showProcess">查看数据覆盖</el-button>
+        </div>
+        <div v-else-if="zeroRanked && category === 'RANKED' && !keyword" class="tail-zero" role="status">
+          <strong>{{ weakMarketObservation ? "本次暂无符合条件的弱市观察标的" : "本次暂无正式入选标的" }}</strong>
+          <p v-if="summary?.emptyReason">{{ summary.emptyReason }}</p>
+          <p v-else-if="publishedReasons.length">{{ publishedReasons.join("；") }}</p>
+          <div class="tail-links">
+            <el-button v-if="ordinaryWatchCount" link type="primary" class="tail-action" @click="openCandidateGroup('WATCH')">查看普通观察 {{ number(ordinaryWatchCount) }}</el-button>
+            <el-button v-if="result?.unverifiedCount" link type="primary" class="tail-action" @click="openCandidateGroup('UNVERIFIED')">查看待核验 {{ number(result.unverifiedCount) }}</el-button>
+            <el-button link type="primary" class="tail-action" @click="showProcess">查看筛选过程</el-button>
+          </div>
+        </div>
+        <div v-if="job.quality !== 'UNAVAILABLE'" ref="candidateResults" tabindex="-1" :aria-busy="rowsBusy" class="tail-results">
+          <div class="tail-result-heading">
+            <component :is="zeroRanked && category === 'RANKED' && !keyword ? 'details' : 'div'" class="tail-classifications">
+              <summary v-if="zeroRanked && category === 'RANKED' && !keyword">更多分类</summary>
+              <nav class="tail-links tail-categories" aria-label="候选分类">
+                <el-button
+                  v-for="item in categories" :key="item.key" text class="tail-action" :aria-pressed="category === item.key"
+                  @click="filterRows(item.key)"
+                >
+                  {{ item.key === "RANKED" ? rankedLabel : item.label }}
+                </el-button>
+              </nav>
+            </component>
+            <span v-if="keyword && total != null && !rowsError">匹配 {{ number(total) }} 只</span>
+          </div>
           <p v-if="rowsError" class="tail-warning" role="alert">{{ rowsError }} <el-button link type="primary" class="tail-action" @click="loadRows">重试</el-button></p>
           <p v-else-if="rowsBusy" role="status">正在读取联合候选…</p>
-          <p v-else-if="!rows.length && job.quality !== 'UNAVAILABLE' && result?.marketStatus !== 'WEAK'" role="status">
-            {{ result?.marketStatus === "UNVERIFIED" || job.quality === "LIMITED" ? "证据不足，暂无可确认的联合候选。" : "该批次没有符合联合条件的候选。" }}
+          <p v-else-if="!rows.length && (keyword || category !== 'RANKED' || !zeroRanked)" role="status">
+            {{ keyword ? "没有匹配的证券。" : result?.marketStatus === "UNVERIFIED" ? "证据不足，暂无可确认的联合候选。" : "此分类暂无标的。" }}
           </p>
-          <p v-else-if="!weakMarketObservation && rows.length && result?.selectedCount === 0" role="status">该批次无联合入选，表内列明各标的结论。</p>
           <AdminTableScroll v-if="rows.length" class="tail-scroll" label="尾盘联合候选表">
             <table>
               <thead>
                 <tr>
-                  <th scope="col">{{ weakMarketObservation ? "弱市观察排名" : "联合排名" }}</th><th scope="col">原短期排名</th><th scope="col">证券</th><th scope="col">申万一级行业</th>
-                  <th scope="col">已核验同业上涨（剔除该股）</th><th scope="col">较行业超额</th><th scope="col">联合分</th>
-                  <th scope="col">尾盘形态</th><th scope="col">结论及原因</th>
+                  <th scope="col">排名</th><th scope="col">证券</th><th scope="col" class="tail-optional">申万一级行业</th>
+                  <th scope="col">联合分</th><th scope="col" class="tail-optional">尾盘形态</th><th scope="col">结论</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="row in rows" :key="row.symbol">
-                  <td class="tail-number">{{ number(weakMarketObservation ? row.weakMarketRank : row.rank) }}</td><td class="tail-number">{{ number(row.shortRank) }}</td>
-                  <th scope="row" class="tail-security">{{ formatQuantSecurityName(row.securityName) }} <span>{{ row.symbol }}</span></th>
-                  <td>{{ row.industryName || row.industryCode || "—" }}</td>
-                  <td class="tail-number">{{ peerLabel(row) }}<span v-if="row.peerUnknownCount" class="tail-context">{{ number(row.peerUnknownCount) }} 只待核验</span></td>
-                  <td class="tail-number">{{ number(row.industryExcessReturn, signedPercent) }}</td>
-                  <td class="tail-number">{{ number(row.score, decimal) }}</td><td>{{ row.pattern ? QUANT_TAIL_PATTERN_LABELS[row.pattern] : "—" }}</td>
-                  <td class="tail-reason">
-                    <strong>{{ weakMarketObservation && row.weakMarketRank != null ? "弱市观察" : QUANT_TAIL_DECISION_LABELS[row.decision] }}</strong><span v-if="row.reason">{{ row.reason }}</span>
-                    <span v-if="row.minuteCoverage?.anchorFallbackAt">
-                      备用锚点 <time :datetime="row.minuteCoverage.anchorFallbackAt">{{ formatMinuteTime(row.minuteCoverage.anchorFallbackAt) }}</time>
-                    </span>
-                    <span v-if="row.minuteCoverage?.continuousMissingTimes?.length">
-                      连续竞价缺失 {{ row.minuteCoverage.continuousMissingTimes.join("、") }}
-                      <template v-if="row.minuteCoverage.continuousGapAccepted != null"> · {{ row.minuteCoverage.continuousGapAccepted ? "容缺核验通过" : "容缺核验未通过" }}</template>
-                    </span>
-                    <span v-if="row.minuteCoverage?.continuousEndAt">
-                      连续竞价末价时间 <time :datetime="row.minuteCoverage.continuousEndAt">{{ formatMinuteTime(row.minuteCoverage.continuousEndAt) }}</time>
-                    </span>
-                    <span v-if="row.industryTailReturn != null">行业尾盘 {{ number(row.industryTailReturn, signedPercent) }}</span>
-                    <span v-if="row.supportPrice != null">参考支撑 {{ number(row.supportPrice, decimal) }} 元</span>
-                    <ul v-if="row.referenceHits?.length" class="tail-reference-hits" aria-label="参考区间命中">
-                      <li v-for="hit in row.referenceHits" :key="hit">{{ observationLabel(hit, row.observationMetrics?.[hit]) }}</li>
-                    </ul>
-                  </td>
+                  <td class="tail-number">{{ number(weakMarketObservation ? row.weakMarketRank : row.rank) }}</td>
+                  <th scope="row" class="tail-security">
+                    <button type="button" class="tail-row-button" @click="emit('inspect', row, result?.sourceJobId ?? undefined, $event)">
+                      <strong>{{ formatQuantSecurityName(row.securityName) }}</strong><span>{{ row.symbol }}</span>
+                    </button>
+                  </th>
+                  <td class="tail-optional">{{ row.industryName || row.industryCode || "—" }}</td>
+                  <td class="tail-number">{{ number(row.score, decimal) }}</td>
+                  <td class="tail-optional">{{ row.pattern ? QUANT_TAIL_PATTERN_LABELS[row.pattern] : "—" }}</td>
+                  <td>{{ weakMarketObservation && row.weakMarketRank != null ? "弱市观察" : QUANT_TAIL_DECISION_LABELS[row.decision] }}</td>
                 </tr>
               </tbody>
             </table>
@@ -564,15 +762,68 @@ onUnmounted(() => clearInterval(timer));
             layout="prev, pager, next" aria-label="联合候选分页" @current-change="changePage"
           />
         </div>
+        <div class="tail-disclosures">
+          <details class="tail-disclosure">
+            <summary>市场详情</summary>
+            <p>{{ result?.marketReason || marketLabel }}</p>
+            <dl class="tail-summary">
+              <div v-if="result?.shanghaiReturn != null"><dt>上证指数涨跌幅</dt><dd>{{ number(result.shanghaiReturn, signedPercent) }}</dd></div>
+              <div><dt>主板待核验</dt><dd>{{ number(result?.unknownCount) }}</dd></div>
+            </dl>
+          </details>
+          <details ref="processDetails" class="tail-disclosure">
+            <summary>数据覆盖与筛选过程</summary>
+            <dl class="tail-summary">
+              <div><dt>原短期候选</dt><dd>{{ number(candidateCount) }}</dd></div>
+              <div><dt>板块初筛</dt><dd>{{ number(summary?.sectorQualifiedCount) }}</dd></div>
+              <div><dt>涉及行业 / 尾盘下跌</dt><dd>{{ number(summary?.industryCount) }} / {{ number(summary?.fallingIndustryCount) }}</dd></div>
+              <div><dt>正式入选</dt><dd>{{ number(result?.selectedCount) }}</dd></div>
+              <div><dt>普通观察</dt><dd>{{ number(ordinaryWatchCount) }}</dd></div>
+              <div><dt>已排除</dt><dd>{{ number(result?.excludedCount) }}</dd></div>
+            </dl>
+            <p v-if="result?.scheduledPublishAt || result?.evidenceCutoff || result?.repairEvidenceCutoff" class="tail-schedule">
+              <span v-if="result?.scheduledPublishAt">计划发布 <time :datetime="result.scheduledPublishAt">{{ formatQuantTime(result.scheduledPublishAt) }}</time></span>
+              <span v-if="result?.evidenceCutoff">证据截止 <time :datetime="result.evidenceCutoff">{{ formatQuantTime(result.evidenceCutoff) }}</time></span>
+              <span v-if="result?.repairEvidenceCutoff">补证截止 <time :datetime="result.repairEvidenceCutoff">{{ formatQuantTime(result.repairEvidenceCutoff) }}</time></span>
+            </p>
+            <ul v-if="publishedReasons.length || minuteGapNote || showCoverageFallback" class="tail-warning" aria-label="联合研究数据说明">
+              <li v-if="showCoverageFallback">数据覆盖受限。</li>
+              <li v-if="minuteGapNote">{{ minuteGapNote }}</li>
+              <li v-for="reason in publishedReasons" :key="reason">{{ reason }}</li>
+            </ul>
+            <p v-if="minuteVerificationNote" class="tail-context">{{ minuteVerificationNote }}</p>
+            <details
+              v-if="minuteCoverage?.reconciledCount || result?.repairedFromJobId" :key="job.jobId" class="tail-repair-summary"
+              :aria-label="result?.repairedFromJobId ? '补证重算前后对照' : '补证说明'" :aria-busy="repairSourceBusy"
+            >
+              <summary><strong>{{ repairSummary || "补证结果" }}</strong><span v-if="repairSourceError"> · 补证前结果读取失败</span></summary>
+              <div class="tail-repair-detail">
+                <p v-if="minuteCoverage?.reconciledCount">通过新浪 5/15 分钟量额对账，恢复尾盘判定。</p>
+                <p v-if="result?.repairedFromJobId && repairCoverageNote">数据覆盖 {{ repairCoverageNote }}</p>
+                <p v-if="repairSourceBusy" role="status">正在读取补证前结果…</p>
+                <p v-if="repairSourceError" role="alert">{{ repairSourceError }} <el-button link type="primary" class="tail-action" @click="loadRepairSource">重试</el-button></p>
+                <div v-if="repairSource?.result?.reasons?.length">
+                  <p>补证前的数据说明</p>
+                  <ul><li v-for="reason in repairSource.result.reasons" :key="reason">{{ reason }}</li></ul>
+                </div>
+              </div>
+            </details>
+          </details>
+          <details class="tail-disclosure">
+            <summary>策略规则</summary>
+            <p>依次检查市场环境、板块联动、个股相对强度和尾盘量价。偏弱市场下，通过核验的标的进入观察榜。</p>
+            <p v-if="result?.strategyVersion" class="tail-context">{{ versionLabel(job) }}</p>
+          </details>
+        </div>
       </template>
     </section>
 
-    <section v-if="canCompare" class="page-panel tail-card" aria-labelledby="tail-comparison-title" :aria-busy="comparisonBusy">
-      <header class="tail-heading">
-        <h2 id="tail-comparison-title">次日对照</h2>
+    <details v-if="canCompare" :key="job?.jobId" class="page-panel tail-card tail-disclosure tail-comparison" :aria-busy="comparisonBusy" @toggle="comparisonOpen = ($event.target as HTMLDetailsElement).open; comparisonOpen && !comparisons.length && loadComparison()">
+      <summary>次日表现对照</summary>
+      <div class="tail-heading">
         <span v-if="nextTradeDate">交易日 <time :datetime="nextTradeDate">{{ nextTradeDate }}</time></span>
         <el-button v-if="canRefreshComparison && !comparisonError" link type="primary" class="tail-action" :disabled="comparisonBusy" @click="loadComparison">刷新对照</el-button>
-      </header>
+      </div>
       <p v-if="weakMarketObservation" class="tail-context">{{ QUANT_TAIL_WEAK_MARKET_COMPARISON_NOTE }}</p>
       <p v-if="comparisonError" class="tail-warning" role="alert">{{ comparisonError }} <el-button link type="primary" class="tail-action" @click="loadComparison">重试</el-button></p>
       <p v-else-if="comparisonBusy && !comparisons.length" role="status">正在读取次日对照…</p>
@@ -597,7 +848,7 @@ onUnmounted(() => clearInterval(timer));
           </tbody>
         </table>
       </AdminTableScroll>
-    </section>
+    </details>
   </section>
 </template>
 
@@ -608,8 +859,42 @@ onUnmounted(() => clearInterval(timer));
 .tail-card h2 { font-size: 17px; }
 .tail-card h3 { font-size: 14px; }
 .tail-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.tail-heading > span, .tail-schedule, .tail-summary dt, .tail-reason span, .tail-security span, .tail-context { color: var(--color-text-secondary); font-size: 13px; }
+.tail-heading > span, .tail-schedule, .tail-summary dt, .tail-reason span, .tail-security span, .tail-context,
+.tail-result-heading > span, .tail-field { color: var(--color-text-secondary); font-size: 13px; }
 .tail-schedule, .tail-progress { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.tail-toolbar, .tail-links, .tail-result-heading, .tail-risk, .tail-risk > div {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0;
+}
+.tail-toolbar { align-items: end; }
+.tail-field { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
+.tail-field select {
+  min-height: 44px; max-width: 100%; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
+  color: var(--color-text); background: var(--color-surface); padding: 4px 8px;
+}
+.tail-search { flex: 1 1 220px; }
+.tail-search > div { display: flex; gap: 6px; min-width: 0; }
+.tail-search .el-button, .tail-links .el-button { margin: 0; }
+.tail-search .el-input { min-width: 80px; }
+.tail-menu { margin-inline-start: auto; }
+.tail-risk {
+  background: var(--color-warning-soft, var(--color-surface-subtle)); border-radius: var(--radius-sm);
+  color: var(--color-warning); justify-content: space-between; padding: 5px 10px; overflow-wrap: anywhere;
+}
+.tail-risk > div:empty { display: none; }
+.tail-zero, .tail-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.tail-zero { padding-block: 8px; overflow-wrap: anywhere; }
+.tail-zero p { color: var(--color-text-secondary); }
+.tail-links { gap: 4px 8px; }
+.tail-categories .el-button { padding: 5px 8px; }
+.tail-categories .el-button[aria-pressed="true"] { color: var(--color-primary); box-shadow: inset 0 -2px var(--color-primary); font-weight: 650; }
+.tail-classifications summary { min-height: 44px; align-content: center; color: var(--color-text-secondary); cursor: pointer; font-size: 13px; }
+.tail-disclosures { min-width: 0; }
+.tail-disclosure { border-top: 1px solid var(--color-border); min-width: 0; overflow-wrap: anywhere; }
+.tail-disclosure > summary {
+  min-height: 44px; align-content: center; font-weight: 650; cursor: pointer;
+}
+.tail-disclosure[open] > :not(summary) { margin-block: 0 10px; }
+.tail-comparison { display: block; padding-block: 4px; }
 .tail-repair-summary { background: var(--color-surface-subtle); border-radius: var(--radius-sm); }
 .tail-repair-summary summary { cursor: pointer; min-height: 44px; align-content: center; padding: 6px 10px; }
 .tail-repair-summary summary:focus-visible { outline: 2px solid var(--color-primary); }
@@ -618,7 +903,8 @@ onUnmounted(() => clearInterval(timer));
 .tail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px 16px; }
 .tail-summary dd { margin: 3px 0 0; font-weight: 650; }
 .tail-warning { border-inline-start: 3px solid var(--color-warning); background: var(--color-warning-soft, var(--color-surface-subtle)); padding: 7px 10px; margin: 0; }
-.tail-market-warning { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.tail-up { color: var(--color-danger); }
+.tail-down { color: var(--color-success); }
 ul.tail-warning { padding-inline-start: 28px; }
 .tail-action:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .tail-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -628,9 +914,15 @@ ul.tail-warning { padding-inline-start: 28px; }
 .tail-security { min-width: 92px; overflow-wrap: anywhere; }
 .tail-security span, .tail-reason span, .tail-context { display: block; }
 .tail-reason { min-width: 152px; overflow-wrap: anywhere; }
-.tail-reference-hits { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 5px 0 0; padding: 0; }
-.tail-reference-hits li { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 1px 5px; background: var(--color-surface-subtle); }
+.tail-row-button {
+  display: grid; align-content: center; gap: 2px; min-height: 44px; border: 0; padding: 0;
+  background: transparent; color: var(--color-primary); text-align: start; cursor: pointer;
+}
 .tail-action { min-height: 44px; }
-.tail-recompute { margin-inline-start: auto; }
 .tail-card .el-pagination { margin-block-start: 8px; }
+@media (width < 768px) {
+  .tail-optional { display: none; }
+  .tail-toolbar { flex: 1 1 100%; }
+  .tail-scroll :is(th, td) { padding-inline: 6px; }
+}
 </style>

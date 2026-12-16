@@ -38,6 +38,7 @@ const emit = defineEmits<{
   analyze: [jobId: string];
   customResearch: [];
   replay: [];
+  relatedTask: [jobId: string];
 }>();
 
 const jobSections: Record<QuantJob["kind"], ReadonlyArray<{ key: QuantSection; label: string }>> = {
@@ -72,6 +73,7 @@ const percentFields = new Set([
   "buyCommission", "sellCommission", "sellTax",
   "shanghaiReturn", "peerUpRatio", "industryExcessReturn", "medianOpenPremium", "positiveOpenRate", "meanOpenToCloseReturn",
 ]);
+const costRateFields = new Set(["buyCommission", "sellCommission", "sellTax"]);
 
 const fieldNames: Record<string, string> = {
   asOf: "研究日期", signalAt: "证据截止", assetType: "资产", symbol: "证券代码", securityName: "证券名称", group: "可比组", strategy: "策略",
@@ -151,6 +153,8 @@ const overnightTableFields: Partial<Record<QuantSection, string[]>> = {
 const overnightSummaryFields = ["strategy", "startDate", "endDate", "signalCount", "candidateCount", "evaluatedCandidateCount",
   "lateSignalCount", "lateCandidateCount", "incompleteSignalCount"];
 const overnightMetrics = ["tradeCount", "winRate", "averageNetReturn", "maxTradeLoss"];
+const relatedJobFields = new Set(["sourceJobId", "resultJobId", "replayedFromJobId", "recomputedFromJobId", "repairedFromJobId"]);
+const archiveFields = new Set(["dataVersion", "factorVersion", "backtestVersion", ...relatedJobFields]);
 
 const selectedPhase = ref("sampleOut");
 const localPage = ref(1);
@@ -161,6 +165,8 @@ const isFundamentals = computed(() => isFundamentalsCollection(props.job));
 const isOvernightDaily = computed(() => isOvernightDailyBacktest(props.job));
 const isTailResearch = computed(() => props.job.kind === "TAIL_RESEARCH");
 const weakMarketObservation = computed(() => isTailResearch.value && isQuantWeakMarketObservation(result.value));
+const tailSummary = computed(() => isTailResearch.value ? record(result.value?.tailSummary) : undefined);
+const tailLate = computed(() => tailSummary.value?.signalStatus === "LATE_SIGNAL");
 const isBigTrades = computed(() => props.job.kind === "COLLECT" && result.value?.dataType === "TRADES");
 const sections = computed(() => {
   if (isFundamentals.value) return [];
@@ -185,6 +191,8 @@ const summary = computed(() => (isFundamentals.value
   }
   return value === undefined || value === null ? [] : [{ key, label, value: formatValue(value, key) }];
 }));
+const visibleSummary = computed(() => summary.value.filter(({ key }) => !archiveFields.has(key)));
+const archiveSummary = computed(() => summary.value.filter(({ key }) => archiveFields.has(key)));
 const dailyMetrics = computed(() => {
   const metrics = record(result.value?.metrics);
   return !isOvernightDaily.value || !metrics ? [] : overnightMetrics.map((field) => ({
@@ -198,6 +206,8 @@ const reasons = computed(() => readStrings(result.value?.reasons)
 const researchDate = computed(() => quantResearchDate(props.job));
 const unavailable = computed(() => props.job.status === "SUCCEEDED" && props.job.quality === "UNAVAILABLE");
 const originalShortCount = computed(() => {
+  const archived = tailSummary.value?.candidateCount;
+  if (typeof archived === "number") return archived;
   if (!weakMarketObservation.value || unavailable.value) return undefined;
   const counts = [result.value?.selectedCount, result.value?.watchCount, result.value?.excludedCount, result.value?.unverifiedCount];
   if (counts.every((value) => typeof value === "number")) return counts.reduce((sum, value) => sum + value, 0);
@@ -313,7 +323,9 @@ function formatValue(value: QuantResultValue | undefined, field = ""): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value === "number") {
-    if (percentFields.has(field)) return new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 }).format(value);
+    if (percentFields.has(field)) return new Intl.NumberFormat("zh-CN", {
+      style: "percent", maximumFractionDigits: costRateFields.has(field) ? 8 : 2,
+    }).format(value);
     return new Intl.NumberFormat("zh-CN", {
       maximumFractionDigits: field === "score" ? 4 : 6,
       signDisplay: field === "amountVolumeDifference" ? "exceptZero" : "auto",
@@ -366,6 +378,7 @@ function columnLabel(field: string): string {
   if (field === "value" && props.section === "equity") return "组合净值";
   if (field === "volume" && isBigTrades.value) return "成交量（股）";
   if (isTailResearch.value && field === "phase") return "发布阶段";
+  if (isTailResearch.value && field === "benchmarkReturn") return "沪深 300 涨跌幅";
   if (isTailResearch.value && field === "candidateCount") return "对照候选数";
   if (weakMarketObservation.value && field === "selectedCount") return "正式入选";
   if (isOvernightDaily.value && overnightLabels[field]) return overnightLabels[field];
@@ -412,8 +425,9 @@ const columnWidths: Partial<Record<string, number>> = {
 
     <p v-if="replayError" class="quant-notice quant-notice-danger" role="alert"><el-icon><Warning /></el-icon>{{ replayError }}</p>
     <p v-if="replayExpired" class="quant-notice">原始输入已到期或不可用，历史结果仍可查阅。</p>
-    <p v-if="weakMarketObservation" class="quant-notice quant-weak-market" role="status">
-      <strong>{{ QUANT_TAIL_WEAK_MARKET_LABEL }}</strong>
+    <p v-if="weakMarketObservation || tailLate" class="quant-notice quant-weak-market" role="status">
+      <strong v-if="tailLate">信号晚到 · 仅供复盘</strong>
+      <strong v-else>{{ QUANT_TAIL_WEAK_MARKET_LABEL }}</strong>
       <span v-if="typeof result?.marketReason === 'string' && result.marketReason">{{ result.marketReason }}</span>
     </p>
 
@@ -425,23 +439,41 @@ const columnWidths: Partial<Record<string, number>> = {
       />
       <el-button v-if="canRun" type="primary" plain @click="emit('customResearch')">调整研究日期</el-button>
     </section>
-    <dl v-else-if="summary.length" class="quant-summary">
-      <div v-for="item in summary" :key="item.key">
+    <dl v-else-if="!isOvernightDaily && visibleSummary.length" class="quant-summary">
+      <div v-for="item in visibleSummary" :key="item.key">
         <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
       </div>
       <div v-if="originalShortCount != null">
         <dt>原短期候选</dt><dd>{{ formatValue(originalShortCount) }}</dd>
       </div>
     </dl>
+    <details v-if="archiveSummary.length" class="quant-detail-disclosure">
+      <summary>版本与关联任务</summary>
+      <dl class="quant-summary">
+        <div v-for="item in archiveSummary" :key="item.key">
+          <dt>{{ item.label }}</dt>
+          <dd>
+            <el-button v-if="relatedJobFields.has(item.key)" link type="primary" @click="emit('relatedTask', item.value)">查看任务</el-button>
+            <code>{{ item.value }}</code>
+          </dd>
+        </div>
+      </dl>
+    </details>
 
     <section v-if="isOvernightDaily && result" class="quant-phase" aria-label="单区间日线模拟结果">
       <div class="quant-phase-heading"><h3>日线模拟</h3><span>T+1 买入 · T+2 卖出</span></div>
       <dl v-if="dailyMetrics.length" class="quant-phase-metrics">
         <div v-for="item in dailyMetrics" :key="item.field"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
       </dl>
-      <p v-if="dailyCosts" class="quant-daily-costs">
-        买入佣金 {{ formatValue(dailyCosts.buyCommission, "buyCommission") }} · 卖出佣金 {{ formatValue(dailyCosts.sellCommission, "sellCommission") }} · 最低佣金 {{ formatValue(dailyCosts.minCommission) }} 元 · 卖出税率 {{ formatValue(dailyCosts.sellTax, "sellTax") }} · 滑点 {{ formatValue(dailyCosts.slippagePerShare) }} 元/股<span v-if="typeof dailyReferenceQuantity === 'number'"> · 每笔按 {{ formatValue(dailyReferenceQuantity) }} 股测算</span>
-      </p>
+      <details class="quant-detail-disclosure">
+        <summary>回测区间与交易成本</summary>
+        <p v-if="dailyCosts" class="quant-daily-costs">
+          买入佣金 {{ formatValue(dailyCosts.buyCommission, "buyCommission") }} · 卖出佣金 {{ formatValue(dailyCosts.sellCommission, "sellCommission") }} · 最低佣金 {{ formatValue(dailyCosts.minCommission) }} 元 · 卖出税率 {{ formatValue(dailyCosts.sellTax, "sellTax") }} · 滑点 {{ formatValue(dailyCosts.slippagePerShare) }} 元/股<span v-if="typeof dailyReferenceQuantity === 'number'"> · 每笔按 {{ formatValue(dailyReferenceQuantity) }} 股测算</span>
+        </p>
+        <dl v-if="visibleSummary.length" class="quant-summary">
+          <div v-for="item in visibleSummary" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
+        </dl>
+      </details>
     </section>
 
     <ul v-if="reasons.length && !(unavailable && job.kind === 'RESEARCH')" class="quant-reasons" aria-label="结果质量说明">
@@ -536,7 +568,7 @@ const columnWidths: Partial<Record<string, number>> = {
 </template>
 
 <style scoped>
-.quant-detail { display: grid; gap: 16px; min-width: 0; }
+.quant-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .quant-detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .quant-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .quant-detail-actions > .el-button { margin: 0; min-height: 44px; }
@@ -556,6 +588,10 @@ const columnWidths: Partial<Record<string, number>> = {
 .quant-reasons { margin: 0; padding: 8px 12px 8px 30px; border-left: 3px solid var(--color-warning); background: var(--color-surface-subtle); color: var(--color-text); font-size: 13px; }
 .quant-reasons li + li { margin-top: 3px; }
 .quant-weak-market { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.quant-detail-disclosure { min-width: 0; }
+.quant-detail-disclosure summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 650; }
+.quant-detail-disclosure code { display: block; overflow-wrap: anywhere; }
+.quant-detail-disclosure .quant-daily-costs { margin-block: 4px 10px; }
 .quant-phases { display: grid; gap: 9px; }
 .quant-phase { overflow: hidden; display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); }
 .quant-phase-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
