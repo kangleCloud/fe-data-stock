@@ -606,15 +606,17 @@ onUnmounted(() => clearInterval(timer));
   <section class="tail-research" aria-label="尾盘联合排名" :aria-busy="jobBusy && !job">
     <Teleport defer :to="toolbarTarget || 'body'" :disabled="!toolbarTarget">
       <div class="tail-toolbar" v-if="job?.status === 'SUCCEEDED'">
-        <label class="tail-field" for="quant-tail-version">
-          <span>榜单版本</span>
-          <select id="quant-tail-version" :value="selectedVersionId" @focus="loadVersions" @change="selectVersion(($event.target as HTMLSelectElement).value)">
-            <option value="">{{ latestVersion ? versionLabel(latestVersion) : "最新可用版" }}</option>
-            <option v-for="item in versionOptions" :key="item.jobId" :value="item.jobId">
-              {{ versionLabel(item) }}
-            </option>
-          </select>
-        </label>
+        <div class="tail-field tail-version">
+          <label for="quant-tail-version">榜单版本</label>
+          <el-select
+            id="quant-tail-version" size="large" aria-label="榜单版本"
+            :model-value="selectedVersionId" :empty-values="[null, undefined]" :loading="versionsBusy"
+            @visible-change="open => open && loadVersions()" @change="selectVersion"
+          >
+            <el-option value="" :label="latestVersion ? versionLabel(latestVersion) : '最新可用版'" />
+            <el-option v-for="item in versionOptions" :key="item.jobId" :value="item.jobId" :label="versionLabel(item)" />
+          </el-select>
+        </div>
         <form class="tail-search tail-field" role="search" aria-label="联合候选证券搜索" @submit.prevent="searchRows">
           <label for="quant-tail-keyword">证券代码或简称</label>
           <div>
@@ -860,10 +862,8 @@ onUnmounted(() => clearInterval(timer));
 }
 .tail-toolbar { align-items: end; gap: 10px 16px; }
 .tail-field { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
-.tail-field select {
-  min-height: 44px; max-width: 100%; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
-  color: var(--color-text); background: var(--color-surface); padding: 4px 8px;
-}
+.tail-version { width: 300px; }
+.tail-version :deep(.el-select__wrapper) { min-height: 44px; }
 .tail-search { flex: 1 1 240px; max-width: 336px; }
 .tail-search > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .tail-search .el-input, .tail-search .el-button { min-height: 44px; }
