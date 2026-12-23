@@ -18,9 +18,9 @@ const canUpdate = computed(() => canAccess(auth.permissionCodes, "portfolio:posi
 
 const instruments = ref<PortfolioInstrument[]>([]);
 const instrument = ref<PortfolioInstrument>();
-const records = ref<PortfolioDaily[]>([]);
+const records = ref<PortfolioDaily[]>();
 const searching = ref(false);
-const loadingDetail = ref(false);
+const needsDetail = computed(() => !!props.position && records.value === undefined);
 const busy = ref(false);
 const error = ref("");
 const form = reactive({
@@ -37,17 +37,12 @@ const form = reactive({
 let lookupEpoch = 0;
 let detailEpoch = 0;
 
-const existingRecord = computed(() =>
-  props.position ? records.value.find((record) => record.tradeDate === form.tradeDate) : undefined,
-);
+const existingRecord = computed(() => records.value?.find((record) => record.tradeDate === form.tradeDate));
 const zeroQuantity = computed(() => form.quantity !== "" && Number(form.quantity) === 0);
 const computedTotalCost = computed(() =>
   form.entryMode === "pnl" ? subtractDecimal(form.marketValue, form.pnl) ?? "" : "",
 );
-const previousRecord = computed(() => {
-  const earlier = records.value.filter((record) => record.tradeDate < form.tradeDate);
-  return earlier.length ? earlier[earlier.length - 1] : undefined;
-});
+const previousRecord = computed(() => records.value?.findLast((record) => record.tradeDate < form.tradeDate));
 const isCloseEvent = computed(() =>
   form.quantity !== "" && Number(form.quantity) === 0
     && previousRecord.value != null && previousRecord.value.quantity > 0,
@@ -81,9 +76,8 @@ function clearValues() {
 }
 
 function applyRecordForDate() {
-  if (!props.position) return;
-  const record = records.value.find((item) => item.tradeDate === form.tradeDate);
-  if (record) prefillRecord(record);
+  if (!props.position || needsDetail.value) return;
+  if (existingRecord.value) prefillRecord(existingRecord.value);
   else prefillPosition(props.position);
 }
 
@@ -91,19 +85,15 @@ function reset() {
   lookupEpoch++;
   detailEpoch++;
   searching.value = false;
-  loadingDetail.value = false;
   busy.value = false;
   error.value = "";
   instruments.value = [];
   instrument.value = undefined;
-  records.value = [];
+  records.value = undefined;
   form.assetType = props.position?.assetType || "STOCK";
   form.entryMode = "marketValue";
   form.tradeDate = props.initialDate || currentTradeDate();
-  form.pnl = "";
-  form.realizedPnl = "";
-  if (props.position) prefillPosition(props.position);
-  else clearValues();
+  clearValues();
 }
 
 function changeEntryMode(mode: string | number | boolean | undefined) {
@@ -137,21 +127,20 @@ async function searchInstruments(keyword: string) {
 async function loadRecords() {
   if (!props.position) return;
   const own = ++detailEpoch;
-  loadingDetail.value = true;
+  error.value = "";
   try {
     const detail = await getPortfolioPositionDetail(props.position.id);
     if (own !== detailEpoch) return;
+    if (!Array.isArray(detail.records)) throw new Error("持仓明细不完整");
     records.value = detail.records;
     applyRecordForDate();
   } catch (caughtError) {
-    if (own === detailEpoch) error.value = errorText(caughtError);
-  } finally {
-    if (own === detailEpoch) loadingDetail.value = false;
+    if (own === detailEpoch) error.value = errorText(caughtError) || "持仓明细加载失败";
   }
 }
 
 watch(
-  () => [props.modelValue, props.position, props.initialDate],
+  [() => props.modelValue, () => props.position?.id, () => props.initialDate],
   () => {
     if (!props.modelValue) {
       detailEpoch++;
@@ -165,7 +154,7 @@ watch(
 );
 
 async function save() {
-  if (!canUpdate.value || busy.value || searching.value || loadingDetail.value) return;
+  if (!canUpdate.value || busy.value || searching.value || needsDetail.value) return;
   error.value = "";
   if (!props.position && !instrument.value) {
     error.value = "请选择标的";
@@ -263,15 +252,17 @@ async function save() {
 </script>
 <template>
   <el-drawer v-model="opened" class="portfolio-drawer" :title="position ? '记录持仓' : '新增标的并记录'" size="min(560px, 100vw)">
-    <el-alert v-if="error" :title="error" type="warning" :closable="false" />
+    <el-alert v-if="error" :title="error" type="warning" :closable="false">
+      <el-button v-if="needsDetail" link type="primary" @click="loadRecords">重试加载明细</el-button>
+    </el-alert>
     <el-alert v-if="existingRecord" title="该日期已有记录，保存将覆盖当日数据" type="info" :closable="false" />
     <el-alert v-if="zeroQuantity" title="数量为0时按清仓记录，总市值和总成本按0保存；清仓利润可留空稍后补录" type="info" :closable="false" />
     <PortfolioTips
       title="收盘记录"
       content="记录收盘后的数量、总市值，以及总成本或浮动盈亏；按盈亏录入时自动计算总成本。数量为0时按清仓记录，可填写清仓利润。同一日期重复保存会覆盖当日记录。平均成本、参考价和浮动盈亏由系统计算，不读取实时行情。"
     />
-    <div v-loading="loadingDetail">
-      <el-form class="portfolio-form" label-position="top" :disabled="busy || loadingDetail || !canUpdate">
+    <div v-loading="needsDetail && !error">
+      <el-form class="portfolio-form" label-position="top" :disabled="busy || needsDetail || !canUpdate">
         <template v-if="!position">
           <el-form-item label="资产类型">
             <el-select v-model="form.assetType" @change="changeAsset">
@@ -353,7 +344,7 @@ async function save() {
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="opened = false">取消</el-button>
-      <el-button v-if="canUpdate" type="primary" :loading="busy" :disabled="searching || loadingDetail" @click="save">
+      <el-button v-if="canUpdate" type="primary" :loading="busy" :disabled="searching || needsDetail" @click="save">
         保存记录
       </el-button>
     </template>
