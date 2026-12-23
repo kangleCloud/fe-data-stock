@@ -97,6 +97,7 @@
 .access-brand .access-shield { width:30px; height:34px; stroke:var(--risk-accent); stroke-width:1.7; fill:#0c52775c; filter:drop-shadow(0 0 7px #00cfff88); }
 .access-header-state { margin-left:auto; display:flex; align-items:center; gap:12px; flex-shrink:0; }
 .access-screen .access-service { display:inline-flex; align-items:center; gap:6px; padding-inline:8px; color:#a8c9de; border-color:transparent; background:transparent; font-size:12px; white-space:nowrap; }
+.access-service > span { min-inline-size:4em; text-align:left; }
 .access-service i { width:7px; height:7px; border-radius:50%; background:#94a3b8; box-shadow:0 0 7px currentColor; }
 .access-service.is-ok i { background:#2dd4bf; color:#2dd4bf; }
 .access-service.is-warning i { background:#ffd166; color:#ffd166; }
@@ -104,7 +105,6 @@
 .access-service.is-loading i { background:#60a5fa; color:#60a5fa; animation:access-pulse 1.4s ease-in-out infinite; }
 @keyframes access-pulse { 50% { opacity:.35; } }
 .access-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; min-width:0; }
-.access-updated { color:var(--risk-muted); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .access-map-scope,.access-map-mode { border-left:1px solid var(--risk-border); padding-left:10px; }
 .access-toolbar .risk-controls { display:flex; align-items:center; gap:10px; margin:0; flex-wrap:nowrap; }
 .access-toolbar label { color:var(--risk-muted); }
@@ -134,8 +134,14 @@
 .access-custom-date summary::after { content:""; width:6px; height:6px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; transform:rotate(45deg) translateY(-2px); margin-left:3px; }
 .access-custom-date summary::-webkit-details-marker { display:none; }
 .access-custom-date .access-date-range { position:absolute; z-index:1; top:calc(100% + 6px); left:0; width:max-content; padding:9px; box-shadow:0 8px 20px #0008; gap:9px; }
-.access-clock { display:flex; align-items:center; gap:8px; flex-shrink:0; color:var(--risk-muted); font-size:12px; white-space:nowrap; }
-.access-clock time { color:var(--risk-text); font-variant-numeric:tabular-nums; }
+.access-times { display:flex; gap:12px; }
+.access-clock,.access-updated { display:flex; align-items:center; gap:8px; flex-shrink:0; color:var(--risk-muted); font-size:12px; white-space:nowrap; }
+/* Reserve YYYY-MM-DD HH:mm:ss even before the first data refresh. */
+.access-clock time,.access-updated > span {
+  inline-size:19ch; flex:none; font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  font-variant-numeric:tabular-nums; font-kerning:none;
+}
+.access-clock time { color:var(--risk-text); }
 .access-header-actions { display:flex; gap:6px; }
 .access-screen .icon-button { display:grid; place-items:center; width:30px; padding:4px; }
 .access-kpis { grid-column:1/-1; grid-row:2; display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:14px; }
@@ -314,6 +320,9 @@
 .access-screen:fullscreen { width:100%; height:100dvh; }
 .risk-info-tip { max-width:calc(100vw - 32px); overflow-wrap:anywhere; }
 .risk-map-interaction { color:#8fd8e8; font-size:11px; }
+@media (max-width:1679px) {
+  .access-times { flex-direction:column; align-items:flex-end; gap:2px; }
+}
 @media (min-width:1600px) and (min-height:900px) {
   .access-screen { grid-template-rows:56px clamp(84px,8.8vh,116px) minmax(0,1fr) 48px; }
 }
@@ -327,7 +336,7 @@
   .access-screen { height:auto; min-height:100dvh; overflow:visible; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:none; padding:16px; }
   .access-screen:fullscreen { overflow:auto; align-content:start; }
   .access-screen > :is(.access-header,.access-kpis,.access-map,.access-footer,.access-detail-overlay) { grid-column:1/-1; grid-row:auto; }
-  .access-header { order:0; flex-wrap:wrap; padding:6px 0 14px; gap:12px; }.access-brand { flex:1; }
+  .access-header { order:0; flex-wrap:wrap; padding:6px 0 14px; gap:12px; }
   .access-toolbar { flex-wrap:wrap; gap:10px; }.access-toolbar .access-filters { flex-wrap:wrap; }
   .access-kpis { order:2; grid-template-columns:repeat(3,minmax(0,1fr)); }.access-screen .kpi { min-height:82px; box-sizing:border-box; }
   .access-map { order:3; height:clamp(360px,60dvh,530px); }

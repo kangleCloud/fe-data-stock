@@ -253,9 +253,11 @@ const columns = computed(() => activeTab.value === "interfaces" ? [['method','�
           </div>
         </div>
         <div class="access-header-state">
-          <RiskClock @day-change="dayChanged" />
-          <span class="access-updated">数据更新时间 {{ riskTime(dashboard?.metadata.dataUpdatedTime) }}</span>
-          <button type="button" class="access-service" :class="serviceState.tone" :aria-expanded="secondaryPanel === 'status'" @click="togglePanel('status', $event)"><i aria-hidden="true" />数据质量 {{ serviceState.label }}</button>
+          <div class="access-times">
+            <RiskClock @day-change="dayChanged" />
+            <span class="access-updated">数据更新时间 <span>{{ riskTime(dashboard?.metadata.dataUpdatedTime) }}</span></span>
+          </div>
+          <button type="button" class="access-service" :class="serviceState.tone" :aria-expanded="secondaryPanel === 'status'" @click="togglePanel('status', $event)"><i aria-hidden="true" />数据质量 <span>{{ serviceState.label }}</span></button>
           <div class="access-header-actions"><button type="button" class="icon-button" aria-label="刷新" title="刷新" :aria-busy="loading" :disabled="loading || !!validation" @click="refresh"><Refresh aria-hidden="true" /></button><button type="button" class="icon-button" :aria-label="isFullscreen ? '退出整个大屏全屏' : '整个大屏全屏'" :title="isFullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen"><Close v-if="isFullscreen" aria-hidden="true" /><FullScreen v-else aria-hidden="true" /></button></div>
         </div>
       </header>
