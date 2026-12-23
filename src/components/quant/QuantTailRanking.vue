@@ -478,6 +478,10 @@ function versionLabel(item: QuantTailResearchJob): string {
   return [version ? `V${version} ${variant}` : variant, time].filter(Boolean).join(" · ");
 }
 
+function onVersionDropdownVisibleChange(open: boolean): void {
+  if (open) void loadVersions();
+}
+
 async function loadVersions(): Promise<void> {
   const signal = batch?.signal;
   const date = shownResearchDate.value;
@@ -611,7 +615,7 @@ onUnmounted(() => clearInterval(timer));
           <el-select
             id="quant-tail-version" size="large" aria-label="榜单版本"
             :model-value="selectedVersionId" :empty-values="[null, undefined]" :loading="versionsBusy"
-            @visible-change="open => open && loadVersions()" @change="selectVersion"
+            @visible-change="onVersionDropdownVisibleChange" @change="selectVersion"
           >
             <el-option value="" :label="latestVersion ? versionLabel(latestVersion) : '最新可用版'" />
             <el-option v-for="item in versionOptions" :key="item.jobId" :value="item.jobId" :label="versionLabel(item)" />
